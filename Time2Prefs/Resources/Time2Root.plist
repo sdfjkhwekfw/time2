@@ -202,18 +202,7 @@
 			<key>showValue</key><true/>
 		</dict>
 
-		<!-- 避让 -->
-		<dict>
-			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>通知避让</string>
-			<key>footerText</key><string>通知卡片或播放器卡片上推出现时，时钟整体上移避让；卡片收起后回到原位。</string>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSwitchCell</string>
-			<key>label</key><string>通知 / 播放器出现时避让</string>
-			<key>key</key><string>AvoidNotifications</string>
-			<key>default</key><true/>
-		</dict>
+		<!-- 联动跟随：时钟跟随系统原生时间标签实时位置，通知 / 播放器上推时系统布局移动、时钟同步回缩，无需手动避让 -->
 
 	</array>
 </dict>

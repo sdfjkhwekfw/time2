@@ -2,19 +2,20 @@
 //  Time2.xm
 //  时间2（Time2）— 复刻 BigTime 精简版（独立新插件，不依赖其它主插件）
 //
-//  v1.0.0-3 范围（用户拍板）：
+//  v1.0.0-6 范围（用户拍板）：
 //    - 隐藏系统原生时间；系统原生日期 / 星期保留系统原样，本插件不渲染日期
 //    - 24h HH:mm 大字时钟；内置 axs66.otf（SF Adaptive Soft Numeric 可变字体）
 //    - 字形磨砂：模糊 / 染色只被字形遮罩限定在笔画内部，笔画外透明，不形成背景矩形框
 //    - 可变字体轴：粗细 wght / 宽度 wdth / 高度 HGHT / 柔和 SOFT；大小 = 基础字号 × 大小倍率
-//    - 通知卡片 / 播放器卡片出现时时钟整体上移避让，收起后回到原位
+//    - BigTime 式联动：CADisplayLink 每帧读取被隐藏的原生时间标签实时 frame，时钟跟随对齐；
+//      通知 / 播放器上推、回缩时系统移动原生标签，时钟同步跟随，不扫描卡片 frame 做独立避让
 //    - 玻璃厚度 / 折射系数 / 折射强度依赖 backboardd Metal，本版本不开放
 //
 //  安全纪律（技能 ios-rootless-theos-tweak 红线）：
 //    - 本版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；
 //      原生时间隐藏只走 sweep 文本特征兜底；生命周期由系统公开通知 + 延时 sweep 驱动。
-//    - 避让只读取通知 / 播放器视图 frame，不 hook setFrame:/setCenter:，不修改系统视图位置。
-//    - 高频布局 / 定时器回调只读已缓存的全局参数，不重读磁盘 plist。
+//    - 联动只读取原生时间标签 frame，不 hook setFrame:/setCenter:，不修改系统视图位置。
+//    - 高频布局 / DisplayLink 回调只读已缓存的全局参数，不重读磁盘 plist。
 //    - 不沿父链回溯隐藏大容器；不写 rootful 绝对路径，系统路径走 ROOT_PATH_NS。
 //
 
@@ -98,50 +99,93 @@ static BOOL prefEnabled(void) { return gPrefsEnabled; }
 static NSDictionary<NSString *, NSString *> *gFontMap = nil;
 // 面板所选字体文件名（内置 axs66.otf；system-thin = 系统细体）
 static NSString *gFontFileName = nil;
+// 已尝试注册过的字体 URL，避免进程内重复注册反复返回 false 刷屏
+static NSMutableSet<NSURL *> *gRegisteredURLs = nil;
+// 文件名 -> 文件 URL 缓存：即使进程级 register 返回失败，也可直接由 URL descriptor 构造字体
+static NSDictionary<NSString *, NSURL *> *gFontURLMap = nil;
+
+static NSString *psNameForFontURL(NSURL *url) {
+    if (!url) return nil;
+    NSDictionary<NSString *, NSURL *> *attrs = @{ (__bridge NSString *)kCTFontURLAttribute: url };
+    CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+    if (!desc) return nil;
+    CTFontRef ct = CTFontCreateWithFontDescriptor(desc, 12.0, NULL);
+    NSString *ps = nil;
+    if (ct) {
+        CFStringRef psRef = CTFontCopyPostScriptName(ct);
+        if (psRef) ps = (__bridge_transfer NSString *)psRef;
+        CFRelease(ct);
+    }
+    CFRelease(desc);
+    return ps.length ? ps : nil;
+}
 
 static void registerCustomFonts(void) {
-    if (gFontMap.count) return;  // 进程内已注册，幂等返回，避免重复扫盘与重复注册刷屏
+    if (gFontMap.count && gFontURLMap.count) return;  // 进程内已就绪，幂等返回
     NSFileManager *fm = [NSFileManager defaultManager];
     // 用户目录运行时创建；内置目录由 deb 随包安装，不创建
     [fm createDirectoryAtPath:kTime2UserFontsDir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (!gRegisteredURLs) gRegisteredURLs = [NSMutableSet set];
 
     NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSURL *> *urlMap = [NSMutableDictionary dictionary];
     // 先扫内置目录，再扫用户目录；同名用户字体覆盖内置
     NSArray<NSString *> *fontDirs = @[ROOT_PATH_NS(kTime2BuiltinFontSubdir), kTime2UserFontsDir];
     for (NSString *dir in fontDirs) {
         if (!dir.length) continue;
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) {
+            writeLog([NSString stringWithFormat:@"[FONT] 目录不存在或不可读: %@", dir]);
+            continue;
+        }
         NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[];
+        writeLog([NSString stringWithFormat:@"[FONT] 扫描目录 %@ 共 %lu 个条目", dir, (unsigned long)files.count]);
         for (NSString *name in files) {
             NSString *lower = name.lowercaseString;
             if (![lower hasSuffix:@".ttf"] && ![lower hasSuffix:@".otf"]) continue;
             NSString *path = [dir stringByAppendingPathComponent:name];
+            BOOL fileOK = [fm isReadableFileAtPath:path];
             NSURL *url = [NSURL fileURLWithPath:path];
-            CFErrorRef err = NULL;
-            Boolean ok = CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &err);
-            if (!ok) {
-                writeLog([NSString stringWithFormat:@"[FONT] 注册失败 %@", name]);
-                if (err) CFRelease(err);
+            // URL 始终入表：后续可直接由 URL descriptor 构造，不依赖进程级 register 是否成功
+            urlMap[name] = url;
+            if (!fileOK) {
+                writeLog([NSString stringWithFormat:@"[FONT] 文件不可读: %@", path]);
                 continue;
             }
-            NSDictionary<NSString *, NSURL *> *attrs = @{ (__bridge NSString *)kCTFontURLAttribute: url };
-            CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
-            if (desc) {
-                CTFontRef ct = CTFontCreateWithFontDescriptor(desc, 12.0, NULL);
-                if (ct) {
-                    CFStringRef psRef = CTFontCopyPostScriptName(ct);
-                    if (psRef) {
-                        NSString *ps = (__bridge_transfer NSString *)psRef;
-                        if (ps.length) map[name] = ps;
+
+            // 进程内同一 URL 只调一次 register；重复注册会返回 false 但字体仍可用
+            if (![gRegisteredURLs containsObject:url]) {
+                [gRegisteredURLs addObject:url];
+                CFErrorRef err = NULL;
+                Boolean ok = CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &err);
+                if (!ok) {
+                    NSString *detail = @"未知错误";
+                    if (err) {
+                        CFStringRef dom = CFErrorGetDomain(err);
+                        long code = CFErrorGetCode(err);
+                        NSString *desc = (__bridge_transfer NSString *)CFErrorCopyDescription(err);
+                        detail = [NSString stringWithFormat:@"domain=%@ code=%ld desc=%@",
+                                  dom ? (__bridge NSString *)dom : @"(null)", code, desc ?: @"(null)"];
+                        CFRelease(err);
                     }
-                    CFRelease(ct);
+                    writeLog([NSString stringWithFormat:@"[FONT] 注册返回失败 %@（仍走 URL descriptor 构造）: %@", name, detail]);
                 }
-                CFRelease(desc);
+            }
+
+            // 无论 register 是否成功，都按 URL descriptor 取 PostScript 名备用
+            NSString *ps = psNameForFontURL(url);
+            if (ps.length) {
+                map[name] = ps;
+                writeLog([NSString stringWithFormat:@"[FONT] 已映射 %@ -> %@", name, ps]);
+            } else {
+                writeLog([NSString stringWithFormat:@"[FONT] 无法从 URL 取得 PostScript 名（将直接用 URL descriptor）: %@", path]);
             }
         }
     }
     gFontMap = [map copy];
-    if (gFontMap.count)
-        writeLog([NSString stringWithFormat:@"[FONT] 已注册 %lu 个字体", (unsigned long)gFontMap.count]);
+    gFontURLMap = [urlMap copy];
+    writeLog([NSString stringWithFormat:@"[FONT] 最终 ps 映射 %lu 个，URL 映射 %lu 个: %@",
+              (unsigned long)gFontMap.count, (unsigned long)gFontURLMap.count, gFontMap]);
 }
 
 // ===================== 全局视图状态 =====================
@@ -154,9 +198,9 @@ static CALayer            *gTintMaskLayer  = nil;  // 染色层字形遮罩（�
 static UILabel            *gClockLabel     = nil; // 最上层清晰时钟文字
 
 static BOOL      gLockVisible = NO;
-static dispatch_source_t gTimer = nil;
 static NSInteger gLastMinute = -1;
 static NSInteger gDiagRound = 0;
+static NSInteger gFrameCount = 0;   // DisplayLink 帧计数，用于低频刷新原生标签引用
 
 // 当前生效的样式参数（高频回调内只读取，不重读盘）
 // 基本
@@ -177,28 +221,17 @@ static CGFloat gSizeScale   = 1.0;       // 大小倍率 0.5–3.0
 static CGFloat gFontWidth   = 100;       // wdth 60–100
 static CGFloat gFontHeight  = 100;       // HGHT 100–500
 static CGFloat gFontSoftness = 70;       // SOFT 0–100
-// 避让
-static BOOL gAvoidNotifications = YES;
-static CGFloat gAvoidTopY = CGFLOAT_MAX;  // 最近可见卡片顶部 y（容器坐标系）；无卡片 = CGFLOAT_MAX
+
+// BigTime 式联动：跟随被隐藏的系统原生时间标签实时 frame，不扫描通知 / 播放器卡片算避让
+static UILabel      *gNativeTimeLabel = nil;  // 原生时间标签引用；系统重建视图后失效，由 sweep 刷新
+static CADisplayLink *gDisplayLink = nil;     // 每帧驱动位置同步（对齐 BigTime AxsDisplayLinkDriver）
 
 // ===================== 可变字体构造 =====================
-// 最终字号 = 基础字号 × 大小倍率；粗细 / 宽度 / 高度 / 柔和走 axs66 可变字体轴
-static UIFont *clockFont(void) {
-    CGFloat size = gClockSize * gSizeScale;
-    NSString *choice = gFontFileName.length ? gFontFileName : kTime2BuiltinFontFile;
-    if ([choice isEqualToString:@"system-thin"])
-        return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
-
-    NSString *ps = gFontMap[choice];
-    if (!ps) ps = gFontMap[kTime2BuiltinFontFile];
-    if (!ps) return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
-
-    UIFontDescriptor *base = [UIFontDescriptor fontDescriptorWithName:ps size:size];
-    if (!base) {
-        UIFont *plain = [UIFont fontWithName:ps size:size];
-        return plain ?: [UIFont systemFontOfSize:size weight:UIFontWeightThin];
-    }
-
+// 最终字号 = 基础字号 × 大小倍率；粗细 / 宽度 / 高度 / 柔和走 axs66 可变字体轴。
+// 优先直接由字体文件 URL descriptor 构造（不依赖进程级 register 是否成功 / 字体表是否已收录）；
+// 取不到 URL 时回退 PostScript 名；再失败回退系统细体。
+static UIFont *fontWithVariation(UIFontDescriptor *base, CGFloat size) {
+    if (!base) return nil;
     if (gPresetFontEnabled) {
         NSDictionary<NSString *, NSNumber *> *variation = @{
             @"wght": @(gFontWeight),
@@ -206,15 +239,43 @@ static UIFont *clockFont(void) {
             @"HGHT": @(gFontHeight),
             @"SOFT": @(gFontSoftness),
         };
-        NSDictionary<NSString *, NSDictionary *> *attrs =
+        NSDictionary *attrs =
             @{ (__bridge id)kCTFontVariationAttribute: variation };
         UIFontDescriptor *varDesc = [base fontDescriptorByAddingAttributes:attrs];
         UIFont *vf = [UIFont fontWithDescriptor:varDesc size:size];
         if (vf) return vf;
         writeLog(@"[FONT] 可变轴应用失败，回退普通字体");
     }
-    UIFont *plain = [UIFont fontWithDescriptor:base size:size];
-    return plain ?: [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+    return [UIFont fontWithDescriptor:base size:size];
+}
+
+static UIFont *clockFont(void) {
+    CGFloat size = gClockSize * gSizeScale;
+    NSString *choice = gFontFileName.length ? gFontFileName : kTime2BuiltinFontFile;
+    if ([choice isEqualToString:@"system-thin"])
+        return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+
+    // 路径一：直接由文件 URL descriptor 构造（最稳，绕开进程字体表注册状态）
+    NSURL *url = gFontURLMap[choice] ?: gFontURLMap[kTime2BuiltinFontFile];
+    if (url) {
+        NSDictionary *baseAttrs = @{ (__bridge id)kCTFontURLAttribute: url };
+        UIFontDescriptor *base = [UIFontDescriptor fontDescriptorWithFontAttributes:baseAttrs];
+        UIFont *f = fontWithVariation(base, size);
+        if (f) return f;
+    }
+
+    // 路径二：按已注册 PostScript 名构造
+    NSString *ps = gFontMap[choice] ?: gFontMap[kTime2BuiltinFontFile];
+    if (ps) {
+        UIFontDescriptor *base = [UIFontDescriptor fontDescriptorWithName:ps size:size];
+        UIFont *f = fontWithVariation(base, size);
+        if (f) return f;
+        UIFont *plain = [UIFont fontWithName:ps size:size];
+        if (plain) return plain;
+    }
+
+    writeLog(@"[FONT] 自定义字体构造失败，回退系统细体");
+    return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
 }
 
 // ===================== 文本特征识别（sweep 兜底，不依赖私有类名） =====================
@@ -511,6 +572,9 @@ static void dumpAndHideNative(void) {
                     @"[DIAG] text=%@ frame=%@ path=%@",
                     text, NSStringFromCGRect(lab.frame), viewPath(lab)]);
             }
+            // 命中即缓存原生时间标签引用（BigTime sourceLabel），供每帧读取实时 frame 做联动；
+            // 无论此前是否已隐藏，都刷新到当前有效标签，系统重建视图后由下一轮 sweep 替换旧引用
+            if (hit) gNativeTimeLabel = lab;
             if (hit && !lab.isHidden) {
                 lab.hidden = YES;
                 hidden++;
@@ -549,73 +613,51 @@ static void restoreNative(void) {
             for (UIView *sub in v.subviews) [stack addObject:sub];
         }
     }
+    gNativeTimeLabel = nil;  // 关闭插件后释放旧原生标签引用，避免残留指针
 }
 
-// ===================== 通知 / 播放器避让扫描（只读 frame，不修改系统视图；不 hook setFrame/setCenter） =====================
-static NSString *clsSafeName(UIView *v) { return NSStringFromClass([v class]); }
+// ===================== BigTime 式联动：跟随系统原生时间标签实时 frame =====================
+// 只读原生标签 frame，不修改系统视图；不 hook setFrame:/setCenter:，不扫描通知 / 播放器卡片。
+// 原生标签被 hidden 后其 frame 仍由系统布局更新；播放器 / 通知上推、回缩时系统移动该标签，
+// 自定义时钟对齐到它的实时 frame，自然跟随联动、回缩（对齐 BigTime syncFromSourceLabel: 模式）。
 
-static BOOL isAvoidanceCandidate(UIView *v) {
-    if (v.isHidden || v.alpha <= 0.01) return NO;
-    CGFloat h = v.frame.size.height;
-    CGFloat w = v.frame.size.width;
-    // 几何过滤：卡片高度 20–420、宽度 >100；排除常驻全屏/背景容器与小控件
-    if (h < 20 || h > 420) return NO;
-    if (w < 100) return NO;
-    NSString *cls = NSStringFromClass([v class]);
-    NSArray<NSString *> *hints = @[
-        @"NCNotificationListView",
-        @"NCNotificationShortLookView",
-        @"NCNotificationLongLookView",
-        @"PLPlatterView",
-        @"NCNotificationStructuredList",
-        @"NowPlaying"
-    ];
-    for (NSString *h in hints)
-        if ([cls containsString:h]) return YES;
-    return NO;
+// 原生时间标签在 gContainer 坐标系中的 frame；标签失效 / 脱离视图树时返回 CGRectZero
+static CGRect nativeFrameInContainer(void) {
+    UILabel *src = gNativeTimeLabel;
+    if (!src || !src.superview || !src.window || !gContainer) return CGRectZero;
+    CGRect f = [src convertRect:src.bounds toView:gContainer];
+    if (f.size.width < 10 || f.size.height < 10) return CGRectZero;
+    return f;
 }
 
-static void scanAvoidance(void) {
-    gAvoidTopY = CGFLOAT_MAX;
-    if (!gAvoidNotifications || !gContainer || !gContainer.superview) return;
+// 仅同步自定义时钟与玻璃宿主位置（每帧 DisplayLink 调用；不重建遮罩、不重读盘）。
+// 优先对齐原生时间标签实时 frame；标签失效时回退默认垂直位置。
+static void syncClockPosition(void) {
+    if (!gContainer || !gClockLabel || !gClockEnabled) return;
+    CGFloat containerW = gContainer.bounds.size.width;
+    CGFloat containerH = gContainer.bounds.size.height;
 
-    // 与 gClockLabel 同一坐标系（gContainer 全屏 frame），避免锚点 bounds 非全屏造成坐标错位
-    UIView *coordRef = gContainer;
-    CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
-    BOOL diag = (gDiagRound < 10);
-
-    for (UIWindow *win in collectWindows()) {
-        NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
-        NSInteger visited = 0;
-        while (stack.count) {
-            UIView *v = stack.lastObject; [stack removeLastObject];
-            if (++visited > 4000) break;
-            if (v == gContainer || v == gClockLabel || v == gGlassHost) {
-                for (UIView *sub in v.subviews) [stack addObject:sub];
-                continue;
-            }
-            if (isAvoidanceCandidate(v)) {
-                // 从视图自身原点转换到 gContainer 坐标系（UIKit 自动走 superview / 跨窗口链）
-                CGPoint topInRef = [v convertPoint:CGPointZero toView:coordRef];
-                // 只接受落在屏幕可见纵向区间内的卡片；越界背景/容器不参与避让
-                if (topInRef.y > 0.0 && topInRef.y < screenH * 0.92) {
-                    if (topInRef.y < gAvoidTopY) gAvoidTopY = topInRef.y;
-                }
-                if (diag) writeLog([NSString stringWithFormat:
-                    @"[AVOID-DIAG] hit=%@ frame=%@ topY=%.1f",
-                    clsSafeName(v), NSStringFromCGRect(v.frame), topInRef.y]);
-            }
-            for (UIView *sub in v.subviews) [stack addObject:sub];
-        }
+    CGRect src = nativeFrameInContainer();
+    CGFloat centerX, centerY;
+    if (!CGRectIsEmpty(src)) {
+        // BigTime syncFromSourceLabel: 模式：中心跟随原生标签实时 frame，系统上推 / 回缩时同步联动
+        centerX = src.midX;
+        centerY = src.midY + gClockOffsetY;
+    } else {
+        centerX = containerW / 2.0;
+        centerY = containerH * 0.30 + gClockOffsetY;
     }
+    // 位置保护：坐标异常时也不允许时钟飞出可见屏幕区域
+    centerY = MAX(containerH * 0.08, MIN(containerH * 0.72, centerY));
+
+    gClockLabel.center = CGPointMake(centerX, centerY);
+    gGlassHost.center = gClockLabel.center;
 }
 
-// ===================== 仅按已缓存参数重排视图（高频布局回调调用，不重读磁盘 plist） =====================
+// ===================== 完整重排视图（样式变更 / 分钟切换调用；高频回调只缓存参数） =====================
 static void relayoutViews(void) {
     if (!gContainer || !gClockLabel) return;
 
-    CGFloat containerW = gContainer.bounds.size.width;
-    CGFloat containerH = gContainer.bounds.size.height;
     BOOL showClock = gClockEnabled;
 
     gClockLabel.hidden = !showClock;
@@ -628,30 +670,8 @@ static void relayoutViews(void) {
     refreshTexts();
     [gClockLabel sizeToFit];
 
-    CGFloat labelH = gClockLabel.bounds.size.height;
-
-    // 默认纵向位置（容器坐标系）
-    CGFloat defaultCenterY = containerH * 0.30 + gClockOffsetY;
-    CGFloat defaultTopY = defaultCenterY - labelH / 2.0;
-
-    CGFloat centerY = defaultCenterY;
-    // 避让：卡片出现且与默认位置重叠时，时钟底部抬到卡片顶部上方 24pt
-    if (gAvoidNotifications && gAvoidTopY != CGFLOAT_MAX) {
-        CGFloat gap = 24.0;
-        CGFloat clockBottomIfDefault = defaultTopY + labelH;
-        if (clockBottomIfDefault > gAvoidTopY - gap) {
-            CGFloat avoidedBottom = gAvoidTopY - gap;
-            centerY = avoidedBottom - labelH / 2.0;
-        }
-    }
-
-    // 位置保护：避让坐标异常时也不允许时钟飞出可见屏幕区域
-    CGFloat minCenterY = containerH * 0.08;
-    CGFloat maxCenterY = containerH * 0.72;
-    centerY = MAX(minCenterY, MIN(maxCenterY, centerY));
-
-    CGPoint labelCenter = CGPointMake(containerW / 2.0, centerY);
-    gClockLabel.center = labelCenter;
+    // 位置：跟随原生标签 frame（内部含回退与钳制）
+    syncClockPosition();
 
     // 重建字形遮罩（文字 / 字体 / 尺寸变化时同步）；磨砂宿主尺寸 = 遮罩图像尺寸，中心与文字对齐
     NSString *text = gClockLabel.attributedText.string ?: gClockLabel.text;
@@ -686,7 +706,7 @@ static void relayoutViews(void) {
                                      : [UIColor whiteColor];
 }
 
-// ===================== 样式应用（必须主线程；从磁盘读盘只在这里与定时器状态切换时调用） =====================
+// ===================== 样式应用（必须主线程；从磁盘读盘只在这里与 DisplayLink 状态切换时调用） =====================
 static void applyStyles(void) {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ applyStyles(); });
@@ -704,7 +724,7 @@ static void applyStyles(void) {
         return;
     }
 
-    if (!gFontMap) registerCustomFonts();
+    if (!gFontMap.count || !gFontURLMap.count) registerCustomFonts();
     ensureContainer();
     relinkIfNeeded();
     if (!gContainer) return;
@@ -733,57 +753,66 @@ static void applyStyles(void) {
     gFontHeight   = clampFloat(readFloat(prefs, @"FontHeight", 100), 100, 500);
     gFontSoftness = clampFloat(readFloat(prefs, @"FontSoftness", 70), 0, 100);
 
-    // 避让
-    gAvoidNotifications = readBool(prefs, @"AvoidNotifications", YES);
-
     gContainer.hidden = NO;
     [gContainer.superview bringSubviewToFront:gContainer];
 
-    scanAvoidance();
+    dumpAndHideNative();
     relayoutViews();
     refreshTexts();
-    dumpAndHideNative();
 
     writeLog([NSString stringWithFormat:
-        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 基础字号=%.0f 倍率=%.2f 偏移=%.0f 字体=%@ FPS=%ld | 玻璃=%d 边缘=%.1f 模糊=%.1f 浅染=%.2f 深染=%.2f 模式=%@ | 粗细=%.0f 宽=%.0f 高=%.0f 柔和=%.0f 避让=%d",
+        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 基础字号=%.0f 倍率=%.2f 偏移=%.0f 字体=%@ FPS=%ld | 玻璃=%d 边缘=%.1f 模糊=%.1f 浅染=%.2f 深染=%.2f 模式=%@ | 粗细=%.0f 宽=%.0f 高=%.0f 柔和=%.0f 跟随原生=%d",
         gPrefsEnabled, gClockEnabled, gHideStockTime, gClockSize, gSizeScale,
         gClockOffsetY, gFontFileName, (long)gFPS,
         gGlassEnabled, gBezelWidth, gBlurRadius, gLightTint, gDarkTint, gTintMode,
-        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gAvoidNotifications]);
+        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gNativeTimeLabel != nil]);
 }
 
-// ===================== 定时器（GCD，仅锁屏可见时运行；1 秒轮询分钟切换 + 卡片避让） =====================
-static void startTimerIfNeeded(void) {
-    if (gTimer || !gLockVisible) return;
-    gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    uint64_t nsec = (uint64_t)(1.0 * NSEC_PER_SEC);
-    dispatch_source_set_timer(gTimer, dispatch_time(DISPATCH_TIME_NOW, nsec), nsec, NSEC_PER_SEC / 10);
-    dispatch_source_set_event_handler(gTimer, ^{
+// ===================== CADisplayLink 每帧驱动（对齐 BigTime AxsDisplayLinkDriver；非 1 秒定时器） =====================
+// 每帧只做轻量位置同步；分钟切换才刷新文字 / 重建遮罩；低频兜底刷新原生标签引用。
+@interface Time2DisplayLinkBridge : NSObject
+@property (nonatomic, copy) void (^tickBlock)(void);
+- (void)tick:(CADisplayLink *)link;
+@end
+@implementation Time2DisplayLinkBridge
+- (void)tick:(CADisplayLink *)link { (void)link; if (self.tickBlock) self.tickBlock(); }
+@end
+
+static Time2DisplayLinkBridge *gBridge = nil;
+
+static void startDisplayLinkIfNeeded(void) {
+    if (gDisplayLink || !gLockVisible) return;
+    if (!gBridge) gBridge = [[Time2DisplayLinkBridge alloc] init];
+    gBridge.tickBlock = ^{
         if (!gLockVisible) return;
+        gFrameCount++;
+
         NSCalendar *cal = [NSCalendar currentCalendar];
         NSInteger minute = [cal component:NSCalendarUnitMinute fromDate:[NSDate date]];
-
-        CGFloat prevTopY = gAvoidTopY;
-        scanAvoidance();
-        BOOL avoidanceChanged = (gAvoidTopY != prevTopY);
 
         if (minute != gLastMinute) {
             gLastMinute = minute;
             refreshTexts();
             dumpAndHideNative();
             relayoutViews();
-        } else if (avoidanceChanged) {
-            relayoutViews();
+        } else {
+            // 每帧跟随原生标签实时 frame，系统上推 / 回缩时平滑联动
+            syncClockPosition();
+            // 约每秒刷新一次原生标签引用，应对系统重建视图导致旧引用失效
+            if (gFrameCount % 30 == 0) dumpAndHideNative();
         }
-    });
-    dispatch_resume(gTimer);
+    };
+    gDisplayLink = [CADisplayLink displayLinkWithTarget:gBridge selector:@selector(tick:)];
+    gDisplayLink.preferredFramesPerSecond = gFPS;
+    [gDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 }
 
-static void stopTimer(void) {
-    if (gTimer) {
-        dispatch_source_cancel(gTimer);
-        gTimer = nil;
+static void stopDisplayLink(void) {
+    if (gDisplayLink) {
+        [gDisplayLink invalidate];
+        gDisplayLink = nil;
     }
+    if (gBridge) gBridge.tickBlock = nil;
 }
 
 // ===================== 锁屏可见状态（由系统公开通知 + 延时 sweep 驱动，不 hook 私有控制器） =====================
@@ -795,7 +824,7 @@ static void lockScreenDidAppear(NSString *source) {
         applyStyles();
         dumpAndHideNative();
         refreshTexts();
-        startTimerIfNeeded();
+        startDisplayLinkIfNeeded();
     });
 }
 
@@ -803,7 +832,7 @@ static void lockScreenDidDisappear(NSString *source) {
     gLockVisible = NO;
     writeLog([NSString stringWithFormat:@"[DISAPPEAR] source=%@", source]);
     dispatch_async(dispatch_get_main_queue(), ^{
-        stopTimer();
+        stopDisplayLink();
         if (gContainer) gContainer.hidden = YES;
     });
 }
@@ -829,7 +858,7 @@ static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStrin
 
 // ===================== 加载入口 =====================
 %ctor {
-    writeLog(@"Time2 已加载（v1.0.0-3：字形磨砂 + 可变字体轴 + 通知避让，仅 sweep 兜底，无私有类 hook）");
+    writeLog(@"Time2 已加载（v1.0.0-6：字形磨砂 + 可变字体轴 + DisplayLink 跟随原生标签联动，仅 sweep 兜底，无私有类 hook）");
     @autoreleasepool {
         dispatch_async(dispatch_get_main_queue(), ^{ registerCustomFonts(); });
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),

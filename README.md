@@ -3,7 +3,7 @@
 复刻 BigTime 5.2.0 锁屏字形磨砂时钟的独立 Theos rootless 插件。
 模块化设计，后续可整体平移并入 LockTime 主插件。
 
-## 本版功能（v1.0.0-3）
+## 本版功能（v1.0.0-6）
 
 - 隐藏系统原生锁屏时间；系统原生日期 / 星期保留原样显示；
 - 24 小时制大字时钟 `HH:mm`（冒号两个小圆点、不带秒）；
@@ -11,7 +11,8 @@
 - **可变字体**（内置 `axs66.otf` / SF Adaptive Soft Numeric）：粗细 wght、宽度 wdth、
   高度 HGHT、柔和 SOFT 四个字体轴可调；大小 = 基础字号 × 大小倍率；可切换系统细体；
 - 玻璃组：边缘宽度、模糊强度、浅色染色、深色染色、深浅模式（跟随系统 / 浅色 / 深色）；
-- **通知 / 播放器避让**：通知卡片或播放器卡片上推出现时时钟整体上移，收起后回到原位；
+- **BigTime 式联动跟随**：CADisplayLink 每帧读取被隐藏的原生时间标签实时 frame，时钟对齐其
+  位置；通知 / 播放器上推、回缩时系统移动原生标签，时钟同步跟随，不再扫描卡片 frame 做独立避让；
 - 设置面板实时生效（Darwin 通知），关闭总开关恢复系统原生时间。
 
 ## 暂不包含（后续版本）
@@ -37,7 +38,7 @@
 ```
 time2/
 ├── Makefile / Time2_Build.mk / build.sh / control / Time2.plist
-├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、可变字体、字形磨砂层、避让、定时器
+├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、可变字体、字形磨砂层、DisplayLink 跟随原生标签
 ├── Sources/clockformat.{h,m}   # HH:mm 格式化
 ├── Time2Prefs/                 # PreferenceLoader 设置 bundle
 ├── layout/                     # 安装布局（面板入口 + 内置字体）
@@ -62,7 +63,7 @@ gClockLabel` 等视图状态与 `applyStyles` 的样式段接入主插件现有�
 - 渲染层级自下而上：全屏 `gContainer` → 字形磨砂宿主 `gGlassHost`（`gBlurBackdrop`
   模糊层 + `gTintView` 染色层，两层各自挂独立字形 mask layer，mask 为同文字同字体离屏
   渲染的白字透明底图像）→ 最上层清晰时钟 `gClockLabel`；模糊 / 染色只在笔画区域可见。
-- 避让只读取通知 / 播放器候选视图 frame，不 hook `setFrame:` / `setCenter:`，不修改系统
-  视图位置；高频回调只读缓存参数，不重读磁盘 plist。
-- 真机日志路径 `/var/mobile/Time2.log`：`[ANCHOR-*]` 锚点诊断、`[AVOID-DIAG]` 通知 /
-  播放器命中诊断、`[STYLE]` 生效参数；回收后可按真机真实类名回填精确扫描集合。
+- 联动只读取原生时间标签 frame，不 hook `setFrame:` / `setCenter:`，不修改系统视图位置；
+  高频 DisplayLink 回调只读缓存参数，不重读磁盘 plist。
+- 真机日志路径 `/var/mobile/Time2.log`：`[ANCHOR-*]` 锚点诊断、`[FONT]` 字体注册 / 映射诊断、
+  `[STYLE]` 生效参数；回收后可核对 `[FONT] 最终 ps 映射 / URL 映射` 与跟随状态。
