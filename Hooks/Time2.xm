@@ -623,7 +623,6 @@ static void relayoutViews(void) {
     refreshTexts();
     [gClockLabel sizeToFit];
 
-    CGFloat labelW = gClockLabel.bounds.size.width;
     CGFloat labelH = gClockLabel.bounds.size.height;
 
     // 默认纵向位置（容器坐标系）
