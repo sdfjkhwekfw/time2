@@ -50,5 +50,16 @@ time2/
 ## 并入 LockTime 的迁移点
 
 `Hooks/Time2.xm` 顶部「常量」段集中了域、路径、日志、通知名与内置字体文件名；
-并入主插件时替换该段常量，并把 `gClockLabel / gGlassBackdrop` 等视图状态
-与 `applyStyles` 的样式段接入 LockTime 现有容器即可。
+并入主插件时替换该段常量，并把 `gClockLabel / gGlassBlur / gTintOverlay / gHighlightLayer`
+等视图状态与 `applyStyles` 的样式段接入主插件现有容器即可。
+
+## 实现说明（诊断安全版）
+
+- 本版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；原生时间隐藏只走
+  视图树 sweep 文本特征兜底，生命周期由系统公开通知 + 启动延时 sweep 驱动。
+- 玻璃层级自下而上：模糊底板 `gGlassBlur`（`UIVisualEffectView`，thin material）→
+  染色层 `gTintOverlay` → 顶部高光 `gHighlightLayer`（`CAGradientLayer`）→ 时钟文字
+  `gClockLabel`；参考开源 Liquid Glass 回退实现 Theseus `VisualEffectFallbackView` 的分层方式，
+  所有子层挂在自定义容器下，不向 `UIVisualEffectView` 内部塞子视图。
+- 真机日志路径 `/var/mobile/Time2.log`：先回收锚点 / 标签诊断日志，确认真实类名与层级后，
+  再按 BigTime 反编译规格补回精确 hook。

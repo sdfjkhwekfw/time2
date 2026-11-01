@@ -1,15 +1,19 @@
 //
 //  Time2.xm
-//  时间2（Time2）— 复刻 BigTime 精简版
+//  时间2（Time2）— 复刻 BigTime 精简版（独立新插件，不依赖其它主插件）
 //
-//  范围（本版）：
-//    - 隐藏系统原生时间；挂载自定义大字时钟（24h HH:mm，内置 axs66.otf，面板可切换预设字体）
-//    - 原生日期 / 星期保留系统原样显示，本插件不渲染日期
-//    - 时钟垂直偏移、字号、帧率上限、基础模糊 + 高光 + 染色玻璃近似
-//  不做（后续版本）：渐变 / 描边 / 可变字体五轴 / 颜色选择 / 农历 / 日期自定义 /
-//                    backboardd Metal 折射色散菲涅尔 / 通知上推高度联动。
+//  本版范围（用户拍板）：
+//    - 隐藏系统原生时间；系统原生日期 / 星期保留系统原样，本插件不渲染日期
+//    - 24h HH:mm 大字时钟；内置 axs66.otf，面板可切换「内置 axs66 / 系统细体」
+//    - 基础玻璃近似：背景模糊 + 顶部高光渐变 + 整体染色（三层独立 overlay，层级参考
+//      开源 Liquid Glass 回退实现 Theseus VisualEffectFallbackView；模糊层用 UIVisualEffectView，
+//      高光 / 染色 / 时钟文字全部挂在自定义容器下，不向 UIVisualEffectView 内部塞子视图）
 //
-//  结构保持模块化，便于之后整体平移并入 LockTime 主插件。
+//  安全纪律（技能 ios-rootless-theos-tweak 红线）：
+//    - 本诊断版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；
+//      原生时间隐藏只走 sweep 文本特征兜底；生命周期由系统公开通知 + 延时 sweep 驱动。
+//    - 高频布局 / 定时器回调只读已缓存的全局参数，不重读磁盘 plist。
+//    - 不沿父链回溯隐藏大容器；不写 rootful 绝对路径，系统路径走 ROOT_PATH_NS。
 //
 
 #import <Foundation/Foundation.h>
@@ -20,8 +24,7 @@
 #import <substrate.h>
 #import "clockformat.h"
 
-// ===================== 常量（并入 LockTime 时仅需改本段域 / 路径 / 通知名） =====================
-static NSString *const kTime2Domain   = @"com.xiaoyu.time2";
+// ===================== 常量（并入主插件时仅需改本段域 / 路径 / 通知名） =====================
 static NSString *const kTime2PrefsPath = @"/var/mobile/Library/Preferences/com.xiaoyu.time2.plist";
 static NSString *const kTime2LogPath  = @"/var/mobile/Time2.log";
 // 随包内置字体目录：rootless 前缀下（layout/Library/Time2/Fonts → /var/jb/Library/Time2/Fonts）
@@ -30,10 +33,10 @@ static NSString *const kTime2BuiltinFontSubdir = @"/Library/Time2/Fonts";
 // 用户可替换 / 追加字体目录：运行时创建，不随包安装
 static NSString *const kTime2UserFontsDir = @"/var/mobile/Time2/Fonts";
 static NSString *const kTime2PrefsChangedNotification = @"com.xiaoyu.time2.prefschanged";
-// 随包内置字体文件名（位于 kTime2BuiltinFontsDir）
+// 随包内置字体文件名（位于 kTime2BuiltinFontSubdir）
 static NSString *const kTime2BuiltinFontFile = @"axs66.otf";
 
-// ===================== 日志（追加写 /var/mobile/Time2.log） =====================
+// ===================== 日志（追加写 /var/mobile/Time2.log，全程判空容错） =====================
 static void writeLog(NSString *msg) {
     if (!msg.length) return;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -79,12 +82,13 @@ static BOOL gHideStockTime = YES;
 
 static BOOL prefEnabled(void) { return gPrefsEnabled; }
 
-// ===================== 自定义字体注册（复用已验证 CoreText URL 模式） =====================
+// ===================== 自定义字体注册（公开 CoreText URL 属性模式，全程判空容错） =====================
 static NSDictionary<NSString *, NSString *> *gFontMap = nil;
 // 面板所选字体文件名（内置 axs66.otf；system-thin = 系统细体）
 static NSString *gFontFileName = nil;
 
 static void registerCustomFonts(void) {
+    if (gFontMap.count) return;  // 进程内已注册，幂等返回，避免重复扫盘与重复注册刷屏
     NSFileManager *fm = [NSFileManager defaultManager];
     // 用户目录运行时创建；内置目录由 deb 随包安装，不创建
     [fm createDirectoryAtPath:kTime2UserFontsDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -93,6 +97,7 @@ static void registerCustomFonts(void) {
     // 先扫内置目录，再扫用户目录；同名用户字体覆盖内置
     NSArray<NSString *> *fontDirs = @[ROOT_PATH_NS(kTime2BuiltinFontSubdir), kTime2UserFontsDir];
     for (NSString *dir in fontDirs) {
+        if (!dir.length) continue;
         NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[];
         for (NSString *name in files) {
             NSString *lower = name.lowercaseString;
@@ -145,12 +150,11 @@ static UIFont *clockFontOfSize(CGFloat size) {
 }
 
 // ===================== 全局视图状态 =====================
-static UIView          *gContainer     = nil;
-static UIView          *gAnchorView    = nil;
-static UIVisualEffectView *gGlassBackdrop = nil;   // 模糊底板（围绕时钟文字）
-static CAGradientLayer *gHighlightLayer = nil;    // 顶部高光渐变
-static UIView          *gTintView      = nil;      // 整体染色层
-static UILabel         *gClockLabel    = nil;
+static UIView            *gContainer     = nil;
+static UIVisualEffectView *gGlassBlur     = nil;  // 模糊底板（独立 overlay，不向其内部加子视图）
+static UIView            *gTintOverlay  = nil;    // 整体染色层
+static CAGradientLayer   *gHighlightLayer = nil;  // 顶部镜面高光渐变
+static UILabel           *gClockLabel     = nil;
 
 static BOOL      gLockVisible = NO;
 static dispatch_source_t gTimer = nil;
@@ -165,14 +169,18 @@ static CGFloat gHighlightAlpha = 0.5;
 static CGFloat gTintAlpha     = 0.3;
 static NSInteger gFPS = 60;
 
-// ===================== 文本特征识别 =====================
+// ===================== 文本特征识别（sweep 兜底，不依赖私有类名） =====================
 static BOOL matchesTimeText(NSString *s) {
     if (!s.length) return NO;
-    NSPredicate *p = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"^\\d{1,2}:\\d{2}$"];
-    return [p evaluateWithObject:s];
+    static NSPredicate *predicate = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        predicate = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"^\\d{1,2}:\\d{2}$"];
+    });
+    return [predicate evaluateWithObject:s];
 }
 
-// ===================== 视图辅助（复用 LockTime 已验证模式） =====================
+// ===================== 视图辅助 =====================
 static NSString *labelText(UILabel *lab) {
     if (lab.text.length) return lab.text;
     return lab.attributedText.string;
@@ -243,6 +251,10 @@ static UIView *commonAncestorOfChains(NSArray<NSArray<UIView *> *> *chains) {
 static NSMutableSet *collectWindows(void) {
     UIApplication *app = [UIApplication sharedApplication];
     NSMutableSet *windows = [NSMutableSet set];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    for (UIWindow *w in app.windows) [windows addObject:w];
+#pragma clang diagnostic pop
     for (UIScene *sc in app.connectedScenes)
         if ([sc respondsToSelector:@selector(windows)])
             for (UIWindow *w in [(id)sc windows]) [windows addObject:w];
@@ -258,18 +270,20 @@ static UIWindow *bestDisplayWindow(void) {
     return best;
 }
 
-// ===================== 挂载锚点（真机实证 CSProminentDisplayView 为时间父容器） =====================
+// ===================== 挂载锚点（纯文本特征 sweep，不依赖私有类名） =====================
 static UIView *findNativeAnchor(void) {
     NSMutableArray<NSArray<UIView *> *> *chains = [NSMutableArray array];
     UIView *timeLabel = nil;
     UIView *firstLabel = nil;
     BOOL diag = (gDiagRound < 10);
     CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
+    NSInteger visited = 0;
 
     for (UIWindow *win in collectWindows()) {
         NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
+            if (++visited > 4000) break;  // 视图树异常膨胀时兜底，避免主线程卡死
             if ([v isKindOfClass:[UILabel class]]) {
                 NSString *text = labelText((UILabel *)v);
                 if (matchesTimeText(text)) {
@@ -299,13 +313,10 @@ static UIView *findNativeAnchor(void) {
     return anchor;
 }
 
-// ===================== 自定义视图构建 =====================
-static UILabel *makeLabel(void) {
-    UILabel *l = [[UILabel alloc] init];
-    l.backgroundColor = [UIColor clearColor];
-    l.adjustsFontSizeToFitWidth = NO;
-    l.textAlignment = NSTextAlignmentCenter;
-    return l;
+// ===================== 自定义视图构建（层级参考 Theseus VisualEffectFallbackView） =====================
+static UIBlurEffectStyle thinBlurStyleForDark(BOOL dark) {
+    return dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
+                : UIBlurEffectStyleSystemUltraThinMaterialLight;
 }
 
 static void ensureContainer(void) {
@@ -316,7 +327,6 @@ static void ensureContainer(void) {
     if (!anchor) { anchor = bestDisplayWindow(); fellBackToWindow = YES; }
     if (!anchor) { writeLog(@"[ERR] 找不到挂载锚点"); return; }
 
-    gAnchorView = anchor;
     gContainer = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
     gContainer.backgroundColor = [UIColor clearColor];
     gContainer.userInteractionEnabled = NO;
@@ -324,14 +334,25 @@ static void ensureContainer(void) {
     gContainer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [anchor addSubview:gContainer];
 
-    // 层级：模糊底板 → 高光 → 染色 → 时钟文字（原生日期保留系统原样，不挂自定义日期）
-    gGlassBackdrop = [[UIVisualEffectView alloc] initWithEffect:
-                      [UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
-    gGlassBackdrop.userInteractionEnabled = NO;
-    gGlassBackdrop.layer.cornerRadius = 28;
-    gGlassBackdrop.layer.masksToBounds = YES;
-    [gContainer addSubview:gGlassBackdrop];
+    BOOL dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
+    // 1) 模糊底板：独立 UIVisualEffectView；其它层一律不挂进它内部
+    gGlassBlur = [[UIVisualEffectView alloc] initWithEffect:
+                  [UIBlurEffect effectWithStyle:thinBlurStyleForDark(dark)]];
+    gGlassBlur.userInteractionEnabled = NO;
+    gGlassBlur.clipsToBounds = YES;
+    gGlassBlur.layer.cornerRadius = 28;
+    [gContainer addSubview:gGlassBlur];
+
+    // 2) 染色层：白色半透明 overlay，圆角裁剪
+    gTintOverlay = [[UIView alloc] init];
+    gTintOverlay.userInteractionEnabled = NO;
+    gTintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:gTintAlpha];
+    gTintOverlay.clipsToBounds = YES;
+    gTintOverlay.layer.cornerRadius = 28;
+    [gContainer addSubview:gTintOverlay];
+
+    // 3) 顶部镜面高光：独立 CAGradientLayer，挂在容器层（不挂 blurView.layer）
     gHighlightLayer = [CAGradientLayer layer];
     gHighlightLayer.colors = @[
         (__bridge id)[UIColor colorWithWhite:1.0 alpha:gHighlightAlpha].CGColor,
@@ -340,16 +361,15 @@ static void ensureContainer(void) {
     gHighlightLayer.locations = @[@0.0, @1.0];
     gHighlightLayer.startPoint = CGPointMake(0.5, 0.0);
     gHighlightLayer.endPoint = CGPointMake(0.5, 1.0);
-    [gGlassBackdrop.layer addSublayer:gHighlightLayer];
+    gHighlightLayer.cornerRadius = 28;
+    [gContainer.layer addSublayer:gHighlightLayer];
 
-    gTintView = [[UIView alloc] init];
-    gTintView.userInteractionEnabled = NO;
-    gTintView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:gTintAlpha];
-    gTintView.layer.cornerRadius = 28;
-    gTintView.layer.masksToBounds = YES;
-    [gGlassBackdrop addSubview:gTintView];
-
-    gClockLabel = makeLabel();
+    // 4) 时钟文字（最上层）
+    gClockLabel = [[UILabel alloc] init];
+    gClockLabel.backgroundColor = [UIColor clearColor];
+    gClockLabel.adjustsFontSizeToFitWidth = NO;
+    gClockLabel.textAlignment = NSTextAlignmentCenter;
+    gClockLabel.userInteractionEnabled = NO;
     [gContainer addSubview:gClockLabel];
 
     writeLog([NSString stringWithFormat:
@@ -366,7 +386,6 @@ static void relinkIfNeeded(void) {
     UIView *anchor = findNativeAnchor();
     if (!anchor) anchor = bestDisplayWindow();
     if (!anchor) return;
-    gAnchorView = anchor;
     gContainer.frame = [UIScreen mainScreen].bounds;
     gContainer.clipsToBounds = NO;
     [anchor addSubview:gContainer];
@@ -378,7 +397,7 @@ static void refreshTexts(void) {
     if (gClockLabel) gClockLabel.text = t2ClockString();
 }
 
-// ===================== 原生视图隐藏（遍历兜底） =====================
+// ===================== 原生视图隐藏（sweep 文本特征兜底；跳过状态栏 / 切换器 / 自身子树） =====================
 static void dumpAndHideNative(void) {
     if (!prefEnabled() || !gHideStockTime || !gClockEnabled) return;
     BOOL diag = (gDiagRound < 10);
@@ -449,7 +468,7 @@ static void restoreNative(void) {
     }
 }
 
-// 仅按已落到全局的参数重排视图（高频布局回调调用，不重读磁盘 plist）
+// 仅按已缓存参数重排视图（高频布局回调调用，不重读磁盘 plist）
 static void relayoutViews(void) {
     if (!gContainer || !gClockLabel) return;
 
@@ -458,8 +477,9 @@ static void relayoutViews(void) {
     BOOL showClock = gClockEnabled;
 
     gClockLabel.hidden = !showClock;
-    gGlassBackdrop.hidden = !showClock;
-    gTintView.hidden = !showClock;
+    gGlassBlur.hidden = !showClock;
+    gTintOverlay.hidden = !showClock;
+    gHighlightLayer.hidden = !showClock;
 
     if (!showClock) return;
 
@@ -472,16 +492,19 @@ static void relayoutViews(void) {
     gClockLabel.center = CGPointMake(containerW / 2.0, clockTopY + gClockLabel.bounds.size.height / 2.0);
 
     CGFloat padX = 28, padY = 16;
-    gGlassBackdrop.frame = CGRectInset(gClockLabel.frame, -padX, -padY);
-    gHighlightLayer.frame = gGlassBackdrop.bounds;
+    CGRect glassFrame = CGRectInset(gClockLabel.frame, -padX, -padY);
+    gGlassBlur.frame = glassFrame;
+    gTintOverlay.frame = glassFrame;
+    gHighlightLayer.frame = glassFrame;
+
+    // 模糊强度：UIVisualEffectView 档位固定，用整体 alpha 近似 0–40 区间
+    gGlassBlur.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 20.0);
+    gTintOverlay.alpha = gTintAlpha;
     gHighlightLayer.opacity = gHighlightAlpha;
     gHighlightLayer.colors = @[
         (__bridge id)[UIColor colorWithWhite:1.0 alpha:gHighlightAlpha].CGColor,
         (__bridge id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
-    gTintView.frame = gGlassBackdrop.bounds;
-    gTintView.alpha = gTintAlpha;
-    gGlassBackdrop.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 20.0);
 }
 
 // ===================== 样式应用（必须主线程；从磁盘读盘只在这里与定时器状态切换时调用） =====================
@@ -497,7 +520,7 @@ static void applyStyles(void) {
     gHideStockTime = readBool(prefs, @"HideStockTime", YES);
 
     if (!gPrefsEnabled) {
-        gContainer.hidden = YES;
+        if (gContainer) gContainer.hidden = YES;
         restoreNative();
         return;
     }
@@ -514,8 +537,8 @@ static void applyStyles(void) {
     gTintAlpha   = readFloat(prefs, @"TintAlpha", 0.3);
     gFPS         = MAX(1, MIN(120, readInt(prefs, @"FPS", 60)));
     id fontChoice = prefs[@"FontName"];
-    gFontFileName = (fontChoice && ![fontChoice isKindOfClass:[NSNull class]] && [fontChoice length])
-                    ? [[NSString stringWithFormat:@"%@", fontChoice] copy] : kTime2BuiltinFontFile;
+    gFontFileName = ([fontChoice isKindOfClass:[NSString class]] && [(NSString *)fontChoice length])
+                    ? [((NSString *)fontChoice) copy] : kTime2BuiltinFontFile;
 
     gContainer.hidden = NO;
     [gContainer.superview bringSubviewToFront:gContainer];
@@ -530,13 +553,11 @@ static void applyStyles(void) {
         gClockOffsetY, gFontFileName, (long)gFPS, gBlurRadius, gHighlightAlpha, gTintAlpha]);
 }
 
-// ===================== 定时器（GCD，仅锁屏可见时运行；间隔受 FPS 上限约束） =====================
+// ===================== 定时器（GCD，仅锁屏可见时运行；时钟只到分钟，1 秒轮询分钟切换） =====================
 static void startTimerIfNeeded(void) {
     if (gTimer || !gLockVisible) return;
     gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    NSTimeInterval interval = 1.0 / (double)gFPS;
-    if (interval < 0.1) interval = 0.1;
-    uint64_t nsec = (uint64_t)(interval * NSEC_PER_SEC);
+    uint64_t nsec = (uint64_t)(1.0 * NSEC_PER_SEC);
     dispatch_source_set_timer(gTimer, dispatch_time(DISPATCH_TIME_NOW, nsec), nsec, NSEC_PER_SEC / 10);
     dispatch_source_set_event_handler(gTimer, ^{
         if (!gLockVisible) return;
@@ -558,7 +579,7 @@ static void stopTimer(void) {
     }
 }
 
-// ===================== 锁屏状态 =====================
+// ===================== 锁屏可见状态（由系统公开通知 + 延时 sweep 驱动，不 hook 私有控制器） =====================
 static void lockScreenDidAppear(NSString *source) {
     BOOL wasHidden = !gLockVisible;
     gLockVisible = YES;
@@ -576,7 +597,7 @@ static void lockScreenDidDisappear(NSString *source) {
     writeLog([NSString stringWithFormat:@"[DISAPPEAR] source=%@", source]);
     dispatch_async(dispatch_get_main_queue(), ^{
         stopTimer();
-        gContainer.hidden = YES;
+        if (gContainer) gContainer.hidden = YES;
     });
 }
 
@@ -593,64 +614,15 @@ static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStrin
             dumpAndHideNative();
         } else {
             gPrefsEnabled = NO;
-            gContainer.hidden = YES;
+            if (gContainer) gContainer.hidden = YES;
             restoreNative();
         }
     });
 }
 
-// ===================== hook：原生时间子视图隐藏 =====================
-// 真机实证 iOS17：CSProminentTimeView 承载大字时间。只隐藏时间；
-// CSProminentSubtitleDateView（原生日期）保留系统原样，本插件不干预。
-// 不对整层大容器强制 hidden（父 hidden 会连带自定义容器子树不渲染）。
-%hook CSProminentTimeView
-- (void)setHidden:(BOOL)hidden {
-    if (prefEnabled() && gHideStockTime && gClockEnabled) { %orig(YES); } else { %orig(hidden); }
-}
-- (void)layoutSubviews {
-    %orig;
-    if (prefEnabled() && gHideStockTime && gClockEnabled) [(UIView *)self setHidden:YES];
-}
-%end
-
-// ===================== hook：锁屏控制器生命周期 =====================
-%hook SBDashBoardViewController
-- (void)viewDidAppear:(BOOL)animated  { %orig(animated); lockScreenDidAppear(@"hook:SBDashBoardViewController.viewDidAppear"); }
-- (void)viewDidDisappear:(BOOL)animated { %orig(animated); lockScreenDidDisappear(@"hook:SBDashBoardViewController.viewDidDisappear"); }
-- (void)viewDidLayoutSubviews { %orig; if (prefEnabled()) { relinkIfNeeded(); relayoutViews(); dumpAndHideNative(); } }
-%end
-
-%hook SBFLockScreenController
-- (void)viewDidAppear:(BOOL)animated  { %orig(animated); lockScreenDidAppear(@"hook:SBFLockScreenController.viewDidAppear"); }
-- (void)viewDidDisappear:(BOOL)animated { %orig(animated); lockScreenDidDisappear(@"hook:SBFLockScreenController.viewDidDisappear"); }
-- (void)viewDidLayoutSubviews { %orig; if (prefEnabled()) { relinkIfNeeded(); relayoutViews(); dumpAndHideNative(); } }
-%end
-
-// 封面布局回调：轻量重挂与重排（不重读盘 plist），避免系统重建层级后一帧空隙
-%hook CSCoverSheetView
-- (void)layoutSubviews {
-    %orig;
-    if (prefEnabled()) { relinkIfNeeded(); relayoutViews(); dumpAndHideNative(); }
-}
-%end
-
-%hook SBCoverSheetPositionView
-- (void)layoutSubviews {
-    %orig;
-    if (prefEnabled()) { relinkIfNeeded(); relayoutViews(); dumpAndHideNative(); }
-}
-%end
-
-%hook CSCoverSheetViewBase
-- (void)layoutSubviews {
-    %orig;
-    if (prefEnabled()) { relinkIfNeeded(); relayoutViews(); dumpAndHideNative(); }
-}
-%end
-
 // ===================== 加载入口 =====================
 %ctor {
-    writeLog(@"Time2 已加载（iOS17 nathanlr rootless，玻璃时钟 + 预设字体）");
+    writeLog(@"Time2 已加载（诊断安全版：仅 sweep 兜底，无私有类 hook）");
     @autoreleasepool {
         dispatch_async(dispatch_get_main_queue(), ^{ registerCustomFonts(); });
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -658,28 +630,31 @@ static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStrin
                                          (__bridge CFStringRef)kTime2PrefsChangedNotification,
                                          NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
+        // BigTime 11.4.5 实证的应用生命周期公开通知（不依赖私有控制器类名）
         NSArray *appearNames = @[
-            @"SBLockScreenViewDidAppearNotification",
-            @"SBDashBoardViewPresentedNotification",
-            @"SBFLockScreenPresentedNotification",
-            @"SBLockScreenDidAppearNotification"
-        ];
-        NSArray *disappearNames = @[
-            @"SBLockScreenViewDidDisappearNotification",
-            @"SBDashBoardViewDismissedNotification",
-            @"SBFLockScreenDismissedNotification",
-            @"SBLockScreenDidDisappearNotification"
+            UIApplicationDidFinishLaunchingNotification,
+            UIApplicationDidBecomeActiveNotification,
+            UIApplicationWillEnterForegroundNotification
         ];
         for (NSString *n in appearNames)
             [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil
                                                                 queue:[NSOperationQueue mainQueue]
-                                                           usingBlock:^(NSNotification *note) { lockScreenDidAppear([NSString stringWithFormat:@"notify:%@", n]); }];
+                                                           usingBlock:^(NSNotification *note) {
+            lockScreenDidAppear([NSString stringWithFormat:@"notify:%@", n]);
+        }];
+
+        NSArray *disappearNames = @[
+            UIApplicationWillResignActiveNotification,
+            UIApplicationDidEnterBackgroundNotification
+        ];
         for (NSString *n in disappearNames)
             [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil
                                                                 queue:[NSOperationQueue mainQueue]
-                                                           usingBlock:^(NSNotification *note) { lockScreenDidDisappear([NSString stringWithFormat:@"notify:%@", n]); }];
+                                                           usingBlock:^(NSNotification *note) {
+            lockScreenDidDisappear([NSString stringWithFormat:@"notify:%@", n]);
+        }];
 
-        // 启动兜底：SpringBoard 视图树就绪后多次尝试挂载
+        // 启动兜底：SpringBoard 视图树就绪后多次尝试挂载与 sweep
         for (NSNumber *d in @[@1.0, @2.5, @5.0, @9.0]) {
             NSString *src = [NSString stringWithFormat:@"boot-%.1fs", d.doubleValue];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
