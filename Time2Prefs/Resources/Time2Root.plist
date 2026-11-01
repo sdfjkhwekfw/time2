@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>title</key>
+	<string>时间2</string>
+	<key>defaults</key>
+	<string>com.xiaoyu.time2</string>
+	<key>items</key>
+	<array>
+
+		<!-- 总开关 -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>总开关</string>
+			<key>footerText</key><string>关闭后插件完全不生效，锁屏恢复系统原生时间；系统原生日期始终保留。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>启用时间2</string>
+			<key>key</key><string>Enable</string>
+			<key>default</key><true/>
+		</dict>
+
+		<!-- 大字时钟 -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>大字时钟</string>
+			<key>footerText</key><string>24 小时制 HH:mm，冒号为两个小圆点，不带秒；系统原生日期保留显示。垂直偏移正数下移、负数上移。帧率上限控制刷新频率，60 为满帧。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>启用自定义时钟</string>
+			<key>key</key><string>ClockEnabled</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>隐藏系统原生时间</string>
+			<key>key</key><string>HideStockTime</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>时钟字号</string>
+			<key>key</key><string>ClockSize</string>
+			<key>default</key><real>110</real>
+			<key>min</key><real>40</real>
+			<key>max</key><real>160</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>时钟垂直偏移 (pt)</string>
+			<key>key</key><string>ClockVerticalOffset</string>
+			<key>default</key><real>0</real>
+			<key>min</key><real>-200</real>
+			<key>max</key><real>200</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>帧率上限</string>
+			<key>key</key><string>FPS</string>
+			<key>default</key><real>60</real>
+			<key>min</key><real>1</real>
+			<key>max</key><real>120</real>
+			<key>showValue</key><true/>
+		</dict>
+
+		<!-- 预设字体（静态选项；内置 axs66.otf 随包，系统细体为回退） -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>预设字体</string>
+			<key>footerText</key><string>选择时钟使用的字体；默认随包内置 axs66.otf。其它字体可放入 /var/mobile/Time2/Fonts 后在主版本开放选择。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSListItemsCell</string>
+			<key>label</key><string>时钟字体</string>
+			<key>key</key><string>FontName</string>
+			<key>default</key><string>axs66.otf</string>
+			<key>validTitles</key>
+			<array>
+				<string>内置 axs66（默认）</string>
+				<string>系统细体</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>axs66.otf</string>
+				<string>system-thin</string>
+			</array>
+		</dict>
+
+		<!-- 玻璃近似（第一版：模糊 + 高光 + 染色，不含折射/色散/菲涅尔） -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>玻璃质感（基础近似）</string>
+			<key>footerText</key><string>背景模糊、顶部高光渐变与整体染色近似；折射、色散、菲涅尔反光、渐变描边与可变字体留待后续版本。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>模糊强度</string>
+			<key>key</key><string>Blur</string>
+			<key>default</key><real>20</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>40</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>高光强度</string>
+			<key>key</key><string>HighlightAlpha</string>
+			<key>default</key><real>0.5</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>1</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>染色强度</string>
+			<key>key</key><string>TintAlpha</string>
+			<key>default</key><real>0.3</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>1</real>
+			<key>showValue</key><true/>
+		</dict>
+
+	</array>
+</dict>
+</plist>

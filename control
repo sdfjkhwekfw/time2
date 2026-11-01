@@ -1,0 +1,9 @@
+Package: com.xiaoyu.time2
+Name: 时间2 (Time2)
+Version: 1.0.0-1
+Architecture: iphoneos-arm64
+Description: 锁屏超大细体玻璃时钟（复刻 BigTime 精简版）：隐藏系统原生时间、原生日期保留，内置 axs66 预设字体大字时钟 + 面板字体切换，基础模糊/高光/染色玻璃近似，字号/垂直偏移/帧率可调，设置实时生效；模块化设计，后续并入 LockTime 主插件。
+Maintainer: 小鱼 <xiaoyu@example.com>
+Author: 小鱼 <xiaoyu@example.com>
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000) | ellekit (>= 0.1), preferenceloader
