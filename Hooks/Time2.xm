@@ -556,12 +556,19 @@ static NSString *clsSafeName(UIView *v) { return NSStringFromClass([v class]); }
 
 static BOOL isAvoidanceCandidate(UIView *v) {
     if (v.isHidden || v.alpha <= 0.01) return NO;
-    if (v.frame.size.height < 20) return NO;
+    CGFloat h = v.frame.size.height;
+    CGFloat w = v.frame.size.width;
+    // 几何过滤：卡片高度 20–420、宽度 >100；排除常驻全屏/背景容器与小控件
+    if (h < 20 || h > 420) return NO;
+    if (w < 100) return NO;
     NSString *cls = NSStringFromClass([v class]);
     NSArray<NSString *> *hints = @[
-        @"NCNotificationListView", @"NCNotificationShortLookView", @"NCNotificationLongLookView",
-        @"PLPlatterView", @"NCNotificationStructuredList", @"NowPlaying",
-        @"MediaPlayer", @"MPMusic", @"AudioPlayer", @"Notification"
+        @"NCNotificationListView",
+        @"NCNotificationShortLookView",
+        @"NCNotificationLongLookView",
+        @"PLPlatterView",
+        @"NCNotificationStructuredList",
+        @"NowPlaying"
     ];
     for (NSString *h in hints)
         if ([cls containsString:h]) return YES;
@@ -572,7 +579,9 @@ static void scanAvoidance(void) {
     gAvoidTopY = CGFLOAT_MAX;
     if (!gAvoidNotifications || !gContainer || !gContainer.superview) return;
 
-    UIView *coordRef = gContainer.superview;  // 与 gContainer 同一坐标系
+    // 与 gClockLabel 同一坐标系（gContainer 全屏 frame），避免锚点 bounds 非全屏造成坐标错位
+    UIView *coordRef = gContainer;
+    CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
     BOOL diag = (gDiagRound < 10);
 
     for (UIWindow *win in collectWindows()) {
@@ -586,16 +595,12 @@ static void scanAvoidance(void) {
                 continue;
             }
             if (isAvoidanceCandidate(v)) {
-                UIWindow *vWin = v.window;
-                CGPoint topInRef;
-                if (vWin && coordRef) {
-                    // 跨窗口坐标转换：源必须是视图自己所在 window（coversheet 层级坐标经验）
-                    topInRef = [vWin convertPoint:CGPointMake(v.frame.origin.x, v.frame.origin.y)
-                                           toView:coordRef];
-                } else {
-                    topInRef = v.frame.origin;
+                // 从视图自身原点转换到 gContainer 坐标系（UIKit 自动走 superview / 跨窗口链）
+                CGPoint topInRef = [v convertPoint:CGPointZero toView:coordRef];
+                // 只接受落在屏幕可见纵向区间内的卡片；越界背景/容器不参与避让
+                if (topInRef.y > 0.0 && topInRef.y < screenH * 0.92) {
+                    if (topInRef.y < gAvoidTopY) gAvoidTopY = topInRef.y;
                 }
-                if (topInRef.y < gAvoidTopY) gAvoidTopY = topInRef.y;
                 if (diag) writeLog([NSString stringWithFormat:
                     @"[AVOID-DIAG] hit=%@ frame=%@ topY=%.1f",
                     clsSafeName(v), NSStringFromCGRect(v.frame), topInRef.y]);
@@ -639,6 +644,11 @@ static void relayoutViews(void) {
             centerY = avoidedBottom - labelH / 2.0;
         }
     }
+
+    // 位置保护：避让坐标异常时也不允许时钟飞出可见屏幕区域
+    CGFloat minCenterY = containerH * 0.08;
+    CGFloat maxCenterY = containerH * 0.72;
+    centerY = MAX(minCenterY, MIN(maxCenterY, centerY));
 
     CGPoint labelCenter = CGPointMake(containerW / 2.0, centerY);
     gClockLabel.center = labelCenter;
