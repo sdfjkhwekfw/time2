@@ -641,8 +641,8 @@ static void syncClockPosition(void) {
     CGFloat centerX, centerY;
     if (!CGRectIsEmpty(src)) {
         // BigTime syncFromSourceLabel: 模式：中心跟随原生标签实时 frame，系统上推 / 回缩时同步联动
-        centerX = src.midX;
-        centerY = src.midY + gClockOffsetY;
+        centerX = CGRectGetMidX(src);
+        centerY = CGRectGetMidY(src) + gClockOffsetY;
     } else {
         centerX = containerW / 2.0;
         centerY = containerH * 0.30 + gClockOffsetY;
