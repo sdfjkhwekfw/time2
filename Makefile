@@ -9,7 +9,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = Time2
 Time2_FILES = $(wildcard Hooks/*.xm Sources/*.m)
 Time2_CFLAGS = -fobjc-arc -I./Headers -I./Sources
-Time2_FRAMEWORKS = UIKit Foundation CoreFoundation CoreText QuartzCore
+Time2_FRAMEWORKS = UIKit Foundation CoreFoundation CoreGraphics CoreText QuartzCore
 Time2_LIBRARIES = substrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk

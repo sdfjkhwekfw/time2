@@ -3,17 +3,26 @@
 复刻 BigTime 5.2.0 锁屏字形磨砂时钟的独立 Theos rootless 插件。
 模块化设计，后续可整体平移并入 LockTime 主插件。
 
-## 本版功能（v1.0.0-6）
+## 本版功能（v1.0.0-8）
 
 - 隐藏系统原生锁屏时间；系统原生日期 / 星期保留原样显示；
 - 24 小时制大字时钟 `HH:mm`（冒号两个小圆点、不带秒）；
 - **字形磨砂**：模糊与染色只被字形遮罩限定在时钟笔画内部，笔画外透明，不出现背景矩形框；
 - **可变字体**（内置 `axs66.otf` / SF Adaptive Soft Numeric）：粗细 wght、宽度 wdth、
   高度 HGHT、柔和 SOFT 四个字体轴可调；大小 = 基础字号 × 大小倍率；可切换系统细体；
+  宽度轴在该字体上只能收窄（60–100），不能拉宽；
 - 玻璃组：边缘宽度、模糊强度、浅色染色、深色染色、深浅模式（跟随系统 / 浅色 / 深色）；
-- **BigTime 式联动跟随**：CADisplayLink 每帧读取被隐藏的原生时间标签实时 frame，时钟对齐其
-  位置；通知 / 播放器上推、回缩时系统移动原生标签，时钟同步跟随，不再扫描卡片 frame 做独立避让；
+- **BigTime 式避让收缩联动**：CADisplayLink 每帧测量最近通知 / 播放器卡片顶部；卡片逼近时时钟
+  动态下压高度轴、缩小字号、降低透明度，卡片离开后平滑回弹；时钟基准位置固定，不物理平移去追
+  被隐藏的原生标签；
 - 设置面板实时生效（Darwin 通知），关闭总开关恢复系统原生时间。
+
+## 字体加载链（对齐 BigTime 实证路线）
+
+不调用 `CTFontManagerRegisterFontsForURL`、不使用 `kCTFontURLAttribute`：读文件成 `NSData` →
+`CGDataProviderCreateWithCFData` → `CGFontCreateWithDataProvider` → `CTFontCreateWithGraphicsFont`
+→ descriptor 携带 `kCTFontVariationAttribute` 设四轴 → `CTFontCreateWithFontDescriptor`。全程不依赖
+进程字体表注册，规避 code=305 注册失败与 descriptor 匹配失败时静默回退系统 Helvetica。
 
 ## 暂不包含（后续版本）
 
@@ -38,7 +47,7 @@
 ```
 time2/
 ├── Makefile / Time2_Build.mk / build.sh / control / Time2.plist
-├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、可变字体、字形磨砂层、DisplayLink 跟随原生标签
+├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、可变字体、字形磨砂层、DisplayLink 避让收缩
 ├── Sources/clockformat.{h,m}   # HH:mm 格式化
 ├── Time2Prefs/                 # PreferenceLoader 设置 bundle
 ├── layout/                     # 安装布局（面板入口 + 内置字体）
@@ -63,7 +72,7 @@ gClockLabel` 等视图状态与 `applyStyles` 的样式段接入主插件现有�
 - 渲染层级自下而上：全屏 `gContainer` → 字形磨砂宿主 `gGlassHost`（`gBlurBackdrop`
   模糊层 + `gTintView` 染色层，两层各自挂独立字形 mask layer，mask 为同文字同字体离屏
   渲染的白字透明底图像）→ 最上层清晰时钟 `gClockLabel`；模糊 / 染色只在笔画区域可见。
-- 联动只读取原生时间标签 frame，不 hook `setFrame:` / `setCenter:`，不修改系统视图位置；
-  高频 DisplayLink 回调只读缓存参数，不重读磁盘 plist。
-- 真机日志路径 `/var/mobile/Time2.log`：`[ANCHOR-*]` 锚点诊断、`[FONT]` 字体注册 / 映射诊断、
-  `[STYLE]` 生效参数；回收后可核对 `[FONT] 最终 ps 映射 / URL 映射` 与跟随状态。
+- 联动只读取原生大时钟标签基准 frame 与通知 / 播放器容器 frame，不 hook `setFrame:` / `setCenter:`，
+  不修改系统视图位置；高频 DisplayLink 回调只读缓存参数，不重读磁盘 plist。
+- 真机日志路径 `/var/mobile/Time2.log`：`[ANCHOR-*]` 锚点诊断、`[FONT]` 字体加载 / PS 名诊断、
+  `[STYLE]` 生效参数与收缩量；回收后核对 `[FONT] 已加载 ... -> PS=SFAdaptive...` 是否命中内置字体。

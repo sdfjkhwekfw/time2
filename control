@@ -2,7 +2,7 @@ Package: com.xiaoyu.time2
 Name: 时间2 (Time2)
 Version: 1.0.0-1
 Architecture: iphoneos-arm64
-Description: 锁屏字形磨砂大字时钟（复刻 BigTime 精简版）：隐藏系统原生时间、原生日期保留；内置 axs66 可变字体，粗细/宽度/高度/柔和走字体轴，基础字号 × 大小倍率；模糊与染色只落在笔画内部不形成背景框；CADisplayLink 每帧跟随系统原生时间标签位置，通知/播放器上推回缩时时钟同步联动；设置实时生效；模块化设计，后续并入 LockTime 主插件。
+Description: 锁屏字形磨砂大字时钟（复刻 BigTime 精简版）：隐藏系统原生时间、原生日期保留；内置 axs66 可变字体，粗细/宽度/高度/柔和走字体轴，基础字号 × 大小倍率；模糊与染色只落在笔画内部不形成背景框；通知/播放器卡片逼近时时钟动态下压高度轴、缩小变淡，离开后平滑回弹；设置实时生效；模块化设计，后续并入 LockTime 主插件。
 Maintainer: 小鱼 <xiaoyu@example.com>
 Author: 小鱼 <xiaoyu@example.com>
 Section: Tweaks

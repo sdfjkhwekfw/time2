@@ -132,7 +132,7 @@
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
 			<key>label</key><string>预设字体</string>
-			<key>footerText</key><string>粗细、宽度、高度、柔和由内置可变字体轴驱动；字体大小为相对基础字号的倍率。选择系统细体时忽略可变字体轴。</string>
+			<key>footerText</key><string>粗细、高度、柔和由内置可变字体轴驱动；宽度轴在该字体上只能收窄（60–100），不能拉宽。字体大小为相对基础字号的倍率。选择系统细体时忽略可变字体轴。</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSwitchCell</string>
@@ -176,7 +176,7 @@
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>字体宽度</string>
+			<key>label</key><string>字体宽度（收窄）</string>
 			<key>key</key><string>FontWidth</string>
 			<key>default</key><real>100</real>
 			<key>min</key><real>60</real>
@@ -202,7 +202,7 @@
 			<key>showValue</key><true/>
 		</dict>
 
-		<!-- 联动跟随：时钟跟随系统原生时间标签实时位置，通知 / 播放器上推时系统布局移动、时钟同步回缩，无需手动避让 -->
+		<!-- 避让联动：通知 / 播放器卡片逼近时时钟动态下压高度轴、缩小变淡，离开后平滑回弹（无需手动避让） -->
 
 	</array>
 </dict>
