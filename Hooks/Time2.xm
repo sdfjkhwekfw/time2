@@ -2,16 +2,18 @@
 //  Time2.xm
 //  时间2（Time2）— 复刻 BigTime 精简版（独立新插件，不依赖其它主插件）
 //
-//  本版范围（用户拍板）：
+//  v1.0.0-3 范围（用户拍板）：
 //    - 隐藏系统原生时间；系统原生日期 / 星期保留系统原样，本插件不渲染日期
-//    - 24h HH:mm 大字时钟；内置 axs66.otf，面板可切换「内置 axs66 / 系统细体」
-//    - 基础玻璃近似：背景模糊 + 顶部高光渐变 + 整体染色（三层独立 overlay，层级参考
-//      开源 Liquid Glass 回退实现 Theseus VisualEffectFallbackView；模糊层用 UIVisualEffectView，
-//      高光 / 染色 / 时钟文字全部挂在自定义容器下，不向 UIVisualEffectView 内部塞子视图）
+//    - 24h HH:mm 大字时钟；内置 axs66.otf（SF Adaptive Soft Numeric 可变字体）
+//    - 字形磨砂：模糊 / 染色只被字形遮罩限定在笔画内部，笔画外透明，不形成背景矩形框
+//    - 可变字体轴：粗细 wght / 宽度 wdth / 高度 HGHT / 柔和 SOFT；大小 = 基础字号 × 大小倍率
+//    - 通知卡片 / 播放器卡片出现时时钟整体上移避让，收起后回到原位
+//    - 玻璃厚度 / 折射系数 / 折射强度依赖 backboardd Metal，本版本不开放
 //
 //  安全纪律（技能 ios-rootless-theos-tweak 红线）：
-//    - 本诊断版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；
+//    - 本版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；
 //      原生时间隐藏只走 sweep 文本特征兜底；生命周期由系统公开通知 + 延时 sweep 驱动。
+//    - 避让只读取通知 / 播放器视图 frame，不 hook setFrame:/setCenter:，不修改系统视图位置。
 //    - 高频布局 / 定时器回调只读已缓存的全局参数，不重读磁盘 plist。
 //    - 不沿父链回溯隐藏大容器；不写 rootful 绝对路径，系统路径走 ROOT_PATH_NS。
 //
@@ -76,6 +78,16 @@ static CGFloat readFloat(NSDictionary *prefs, NSString *key, CGFloat def) {
     return [v doubleValue];
 }
 
+static NSString *readString(NSDictionary *prefs, NSString *key, NSString *def) {
+    id v = prefs[key];
+    if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) return (NSString *)v;
+    return def;
+}
+
+static CGFloat clampFloat(CGFloat v, CGFloat lo, CGFloat hi) {
+    return MAX(lo, MIN(hi, v));
+}
+
 static BOOL gPrefsEnabled = YES;
 static BOOL gClockEnabled  = YES;
 static BOOL gHideStockTime = YES;
@@ -132,29 +144,14 @@ static void registerCustomFonts(void) {
         writeLog([NSString stringWithFormat:@"[FONT] 已注册 %lu 个字体", (unsigned long)gFontMap.count]);
 }
 
-// 按面板所选字体文件名取字体；system-thin 走系统细体；找不到回退内置 axs66，再回退系统细体
-static UIFont *clockFontOfSize(CGFloat size) {
-    NSString *choice = gFontFileName.length ? gFontFileName : kTime2BuiltinFontFile;
-    if ([choice isEqualToString:@"system-thin"]) {
-        return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
-    }
-    // 先按所选文件名查已注册字体的 PostScript 名
-    NSString *ps = gFontMap[choice];
-    if (!ps) ps = gFontMap[kTime2BuiltinFontFile];  // 所选缺失时回退内置
-    if (ps) {
-        UIFont *custom = [UIFont fontWithName:ps size:size];
-        if (custom) return custom;
-        writeLog([NSString stringWithFormat:@"[FONT] %@ 加载失败，回退系统细体", choice]);
-    }
-    return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
-}
-
 // ===================== 全局视图状态 =====================
-static UIView            *gContainer     = nil;
-static UIVisualEffectView *gGlassBlur     = nil;  // 模糊底板（独立 overlay，不向其内部加子视图）
-static UIView            *gTintOverlay  = nil;    // 整体染色层
-static CAGradientLayer   *gHighlightLayer = nil;  // 顶部镜面高光渐变
-static UILabel           *gClockLabel     = nil;
+static UIView             *gContainer     = nil;  // 全屏容器（挂锚点，clipsToBounds=NO）
+static UIView             *gGlassHost     = nil;  // 字形磨砂宿主（frame = 字形包围盒）
+static UIVisualEffectView *gBlurBackdrop = nil;  // 笔画内模糊层（layer.mask = 字形 mask）
+static UIView             *gTintView      = nil;  // 笔画内染色层（layer.mask = 字形 mask）
+static CALayer            *gBlurMaskLayer = nil; // 模糊层字形遮罩
+static CALayer            *gTintMaskLayer  = nil;  // 染色层字形遮罩（两层不能共享同一 mask layer）
+static UILabel            *gClockLabel     = nil; // 最上层清晰时钟文字
 
 static BOOL      gLockVisible = NO;
 static dispatch_source_t gTimer = nil;
@@ -162,12 +159,63 @@ static NSInteger gLastMinute = -1;
 static NSInteger gDiagRound = 0;
 
 // 当前生效的样式参数（高频回调内只读取，不重读盘）
-static CGFloat gClockSize = 110;
+// 基本
+static CGFloat gClockSize = 110;          // 基础字号 pt
 static CGFloat gClockOffsetY = 0;
-static CGFloat gBlurRadius   = 20;
-static CGFloat gHighlightAlpha = 0.5;
-static CGFloat gTintAlpha     = 0.3;
 static NSInteger gFPS = 60;
+// 玻璃
+static BOOL gGlassEnabled = YES;
+static CGFloat gBezelWidth = 0.5;        // 边缘宽度（描边）
+static CGFloat gBlurRadius = 5.0;        // 模糊强度 0–20
+static CGFloat gLightTint  = 0.10;
+static CGFloat gDarkTint   = 0.10;
+static NSString *gTintMode = @"system";  // system / light / dark
+// 可变字体
+static BOOL gPresetFontEnabled = YES;
+static CGFloat gFontWeight  = 400;       // wght 1–1000
+static CGFloat gSizeScale   = 1.0;       // 大小倍率 0.5–3.0
+static CGFloat gFontWidth   = 100;       // wdth 60–100
+static CGFloat gFontHeight  = 100;       // HGHT 100–500
+static CGFloat gFontSoftness = 70;       // SOFT 0–100
+// 避让
+static BOOL gAvoidNotifications = YES;
+static CGFloat gAvoidTopY = CGFLOAT_MAX;  // 最近可见卡片顶部 y（容器坐标系）；无卡片 = CGFLOAT_MAX
+
+// ===================== 可变字体构造 =====================
+// 最终字号 = 基础字号 × 大小倍率；粗细 / 宽度 / 高度 / 柔和走 axs66 可变字体轴
+static UIFont *clockFont(void) {
+    CGFloat size = gClockSize * gSizeScale;
+    NSString *choice = gFontFileName.length ? gFontFileName : kTime2BuiltinFontFile;
+    if ([choice isEqualToString:@"system-thin"])
+        return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+
+    NSString *ps = gFontMap[choice];
+    if (!ps) ps = gFontMap[kTime2BuiltinFontFile];
+    if (!ps) return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+
+    UIFontDescriptor *base = [UIFontDescriptor fontDescriptorWithName:ps size:size];
+    if (!base) {
+        UIFont *plain = [UIFont fontWithName:ps size:size];
+        return plain ?: [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+    }
+
+    if (gPresetFontEnabled) {
+        NSDictionary<NSString *, NSNumber *> *variation = @{
+            @"wght": @(gFontWeight),
+            @"wdth": @(gFontWidth),
+            @"HGHT": @(gFontHeight),
+            @"SOFT": @(gFontSoftness),
+        };
+        NSDictionary<NSString *, NSDictionary *> *attrs =
+            @{ (__bridge id)kCTFontVariationAttribute: variation };
+        UIFontDescriptor *varDesc = [base fontDescriptorByAddingAttributes:attrs];
+        UIFont *vf = [UIFont fontWithDescriptor:varDesc size:size];
+        if (vf) return vf;
+        writeLog(@"[FONT] 可变轴应用失败，回退普通字体");
+    }
+    UIFont *plain = [UIFont fontWithDescriptor:base size:size];
+    return plain ?: [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+}
 
 // ===================== 文本特征识别（sweep 兜底，不依赖私有类名） =====================
 static BOOL matchesTimeText(NSString *s) {
@@ -313,7 +361,7 @@ static UIView *findNativeAnchor(void) {
     return anchor;
 }
 
-// ===================== 自定义视图构建（层级参考 Theseus VisualEffectFallbackView） =====================
+// ===================== 自定义视图构建（字形磨砂：模糊 / 染色只落在笔画内） =====================
 static UIBlurEffectStyle thinBlurStyleForDark(BOOL dark) {
     return dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
                 : UIBlurEffectStyleSystemUltraThinMaterialLight;
@@ -336,35 +384,33 @@ static void ensureContainer(void) {
 
     BOOL dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 1) 模糊底板：独立 UIVisualEffectView；其它层一律不挂进它内部
-    gGlassBlur = [[UIVisualEffectView alloc] initWithEffect:
-                  [UIBlurEffect effectWithStyle:thinBlurStyleForDark(dark)]];
-    gGlassBlur.userInteractionEnabled = NO;
-    gGlassBlur.clipsToBounds = YES;
-    gGlassBlur.layer.cornerRadius = 28;
-    [gContainer addSubview:gGlassBlur];
+    // 1) 字形磨砂宿主：frame 后续按字形包围盒设置；不裁剪，避免笔画被切
+    gGlassHost = [[UIView alloc] init];
+    gGlassHost.userInteractionEnabled = NO;
+    gGlassHost.clipsToBounds = NO;
+    [gContainer addSubview:gGlassHost];
 
-    // 2) 染色层：白色半透明 overlay，圆角裁剪
-    gTintOverlay = [[UIView alloc] init];
-    gTintOverlay.userInteractionEnabled = NO;
-    gTintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:gTintAlpha];
-    gTintOverlay.clipsToBounds = YES;
-    gTintOverlay.layer.cornerRadius = 28;
-    [gContainer addSubview:gTintOverlay];
+    // 2) 笔画内模糊层：UIVisualEffectView，外层 layer.mask 用字形遮罩
+    gBlurBackdrop = [[UIVisualEffectView alloc] initWithEffect:
+                     [UIBlurEffect effectWithStyle:thinBlurStyleForDark(dark)]];
+    gBlurBackdrop.userInteractionEnabled = NO;
+    gBlurBackdrop.clipsToBounds = NO;
+    [gGlassHost addSubview:gBlurBackdrop];
 
-    // 3) 顶部镜面高光：独立 CAGradientLayer，挂在容器层（不挂 blurView.layer）
-    gHighlightLayer = [CAGradientLayer layer];
-    gHighlightLayer.colors = @[
-        (__bridge id)[UIColor colorWithWhite:1.0 alpha:gHighlightAlpha].CGColor,
-        (__bridge id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-    ];
-    gHighlightLayer.locations = @[@0.0, @1.0];
-    gHighlightLayer.startPoint = CGPointMake(0.5, 0.0);
-    gHighlightLayer.endPoint = CGPointMake(0.5, 1.0);
-    gHighlightLayer.cornerRadius = 28;
-    [gContainer.layer addSublayer:gHighlightLayer];
+    // 3) 笔画内染色层：同样挂字形遮罩
+    gTintView = [[UIView alloc] init];
+    gTintView.userInteractionEnabled = NO;
+    gTintView.clipsToBounds = NO;
+    gTintView.backgroundColor = [UIColor whiteColor];
+    [gGlassHost addSubview:gTintView];
 
-    // 4) 时钟文字（最上层）
+    // 4) 两个独立字形遮罩层（CALayer.mask 不能被两个 layer 共享）
+    gBlurMaskLayer = [CALayer layer];
+    gBlurMaskLayer.contentsGravity = kCAGravityResize;
+    gTintMaskLayer = [CALayer layer];
+    gTintMaskLayer.contentsGravity = kCAGravityResize;
+
+    // 5) 时钟文字（最上层清晰）
     gClockLabel = [[UILabel alloc] init];
     gClockLabel.backgroundColor = [UIColor clearColor];
     gClockLabel.adjustsFontSizeToFitWidth = NO;
@@ -392,9 +438,46 @@ static void relinkIfNeeded(void) {
     writeLog([NSString stringWithFormat:@"[RELINK] anchor=%@", NSStringFromClass([anchor class])]);
 }
 
+// ===================== 字形遮罩图像（同文字 / 同字体 / 离屏渲染，白字透明底作为 alpha mask） =====================
+static UIImage *glyphMaskImage(NSString *text, UIFont *font, CGSize *outSize) {
+    NSDictionary<NSAttributedStringKey, id> *attr = @{ NSFontAttributeName: font };
+    CGSize textSize = [text sizeWithAttributes:attr];
+    CGFloat pad = MAX(10.0, gBezelWidth * 2.0 + 8.0);
+    CGSize size = CGSizeMake(ceil(textSize.width + pad * 2.0),
+                             ceil(textSize.height + pad * 2.0));
+    CGFloat scale = [UIScreen mainScreen].scale;
+
+    UIGraphicsBeginImageContextWithOptions(size, NO, scale);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetFillColorWithColor(ctx, [UIColor whiteColor].CGColor);
+        [text drawInRect:CGRectMake(pad, pad, textSize.width, textSize.height)
+          withAttributes:attr];
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (outSize) *outSize = size;
+    return img;
+}
+
 // ===================== 文本刷新 =====================
+static NSString *clockText(void) { return t2ClockString(); }
+
 static void refreshTexts(void) {
-    if (gClockLabel) gClockLabel.text = t2ClockString();
+    if (!gClockLabel) return;
+    NSString *text = clockText();
+    UIFont *font = clockFont();
+    NSMutableAttributedString *mas =
+        [[NSMutableAttributedString alloc] initWithString:text
+            attributes:@{ NSFontAttributeName: font,
+                          NSForegroundColorAttributeName: [UIColor colorWithWhite:0.95 alpha:1.0] }];
+    if (gBezelWidth > 0) {
+        [mas addAttribute:NSStrokeWidthAttributeName value:@(gBezelWidth)
+                    range:NSMakeRange(0, mas.length)];
+        [mas addAttribute:NSStrokeColorAttributeName value:[UIColor colorWithWhite:0.95 alpha:1.0]
+                    range:NSMakeRange(0, mas.length)];
+    }
+    gClockLabel.attributedText = mas;
 }
 
 // ===================== 原生视图隐藏（sweep 文本特征兜底；跳过状态栏 / 切换器 / 自身子树） =====================
@@ -407,7 +490,7 @@ static void dumpAndHideNative(void) {
         NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
         while (stack.count) {
             UIView *v = stack.lastObject; [stack removeLastObject];
-            if (v == gContainer || v == gClockLabel) continue;
+            if (v == gContainer || v == gClockLabel || v == gGlassHost) continue;
             if (isStatusBarOrSwitcher(v)) {
                 for (UIView *sub in v.subviews) [stack addObject:sub];
                 continue;
@@ -468,7 +551,61 @@ static void restoreNative(void) {
     }
 }
 
-// 仅按已缓存参数重排视图（高频布局回调调用，不重读磁盘 plist）
+// ===================== 通知 / 播放器避让扫描（只读 frame，不修改系统视图；不 hook setFrame/setCenter） =====================
+static NSString *clsSafeName(UIView *v) { return NSStringFromClass([v class]); }
+
+static BOOL isAvoidanceCandidate(UIView *v) {
+    if (v.isHidden || v.alpha <= 0.01) return NO;
+    if (v.frame.size.height < 20) return NO;
+    NSString *cls = NSStringFromClass([v class]);
+    NSArray<NSString *> *hints = @[
+        @"NCNotificationListView", @"NCNotificationShortLookView", @"NCNotificationLongLookView",
+        @"PLPlatterView", @"NCNotificationStructuredList", @"NowPlaying",
+        @"MediaPlayer", @"MPMusic", @"AudioPlayer", @"Notification"
+    ];
+    for (NSString *h in hints)
+        if ([cls containsString:h]) return YES;
+    return NO;
+}
+
+static void scanAvoidance(void) {
+    gAvoidTopY = CGFLOAT_MAX;
+    if (!gAvoidNotifications || !gContainer || !gContainer.superview) return;
+
+    UIView *coordRef = gContainer.superview;  // 与 gContainer 同一坐标系
+    BOOL diag = (gDiagRound < 10);
+
+    for (UIWindow *win in collectWindows()) {
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:win];
+        NSInteger visited = 0;
+        while (stack.count) {
+            UIView *v = stack.lastObject; [stack removeLastObject];
+            if (++visited > 4000) break;
+            if (v == gContainer || v == gClockLabel || v == gGlassHost) {
+                for (UIView *sub in v.subviews) [stack addObject:sub];
+                continue;
+            }
+            if (isAvoidanceCandidate(v)) {
+                UIWindow *vWin = v.window;
+                CGPoint topInRef;
+                if (vWin && coordRef) {
+                    // 跨窗口坐标转换：源必须是视图自己所在 window（coversheet 层级坐标经验）
+                    topInRef = [vWin convertPoint:CGPointMake(v.frame.origin.x, v.frame.origin.y)
+                                           toView:coordRef];
+                } else {
+                    topInRef = v.frame.origin;
+                }
+                if (topInRef.y < gAvoidTopY) gAvoidTopY = topInRef.y;
+                if (diag) writeLog([NSString stringWithFormat:
+                    @"[AVOID-DIAG] hit=%@ frame=%@ topY=%.1f",
+                    clsSafeName(v), NSStringFromCGRect(v.frame), topInRef.y]);
+            }
+            for (UIView *sub in v.subviews) [stack addObject:sub];
+        }
+    }
+}
+
+// ===================== 仅按已缓存参数重排视图（高频布局回调调用，不重读磁盘 plist） =====================
 static void relayoutViews(void) {
     if (!gContainer || !gClockLabel) return;
 
@@ -477,34 +614,67 @@ static void relayoutViews(void) {
     BOOL showClock = gClockEnabled;
 
     gClockLabel.hidden = !showClock;
-    gGlassBlur.hidden = !showClock;
-    gTintOverlay.hidden = !showClock;
-    gHighlightLayer.hidden = !showClock;
+    gGlassHost.hidden  = !showClock;
+    gBlurBackdrop.hidden = !(showClock && gGlassEnabled);
+    gTintView.hidden  = !(showClock && gGlassEnabled);
 
     if (!showClock) return;
 
-    gClockLabel.font = clockFontOfSize(gClockSize);
-    gClockLabel.textColor = [UIColor colorWithWhite:0.95 alpha:1.0];
-    gClockLabel.frame = CGRectMake(0, 0, containerW, gClockSize + 20);
-    gClockLabel.textAlignment = NSTextAlignmentCenter;
+    refreshTexts();
     [gClockLabel sizeToFit];
-    CGFloat clockTopY = containerH * 0.30 + gClockOffsetY;
-    gClockLabel.center = CGPointMake(containerW / 2.0, clockTopY + gClockLabel.bounds.size.height / 2.0);
 
-    CGFloat padX = 28, padY = 16;
-    CGRect glassFrame = CGRectInset(gClockLabel.frame, -padX, -padY);
-    gGlassBlur.frame = glassFrame;
-    gTintOverlay.frame = glassFrame;
-    gHighlightLayer.frame = glassFrame;
+    CGFloat labelW = gClockLabel.bounds.size.width;
+    CGFloat labelH = gClockLabel.bounds.size.height;
 
-    // 模糊强度：UIVisualEffectView 档位固定，用整体 alpha 近似 0–40 区间
-    gGlassBlur.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 20.0);
-    gTintOverlay.alpha = gTintAlpha;
-    gHighlightLayer.opacity = gHighlightAlpha;
-    gHighlightLayer.colors = @[
-        (__bridge id)[UIColor colorWithWhite:1.0 alpha:gHighlightAlpha].CGColor,
-        (__bridge id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-    ];
+    // 默认纵向位置（容器坐标系）
+    CGFloat defaultCenterY = containerH * 0.30 + gClockOffsetY;
+    CGFloat defaultTopY = defaultCenterY - labelH / 2.0;
+
+    CGFloat centerY = defaultCenterY;
+    // 避让：卡片出现且与默认位置重叠时，时钟底部抬到卡片顶部上方 24pt
+    if (gAvoidNotifications && gAvoidTopY != CGFLOAT_MAX) {
+        CGFloat gap = 24.0;
+        CGFloat clockBottomIfDefault = defaultTopY + labelH;
+        if (clockBottomIfDefault > gAvoidTopY - gap) {
+            CGFloat avoidedBottom = gAvoidTopY - gap;
+            centerY = avoidedBottom - labelH / 2.0;
+        }
+    }
+
+    CGPoint labelCenter = CGPointMake(containerW / 2.0, centerY);
+    gClockLabel.center = labelCenter;
+
+    // 重建字形遮罩（文字 / 字体 / 尺寸变化时同步）；磨砂宿主尺寸 = 遮罩图像尺寸，中心与文字对齐
+    NSString *text = gClockLabel.attributedText.string ?: gClockLabel.text;
+    UIFont *font = clockFont();
+    CGSize glyphSize;
+    UIImage *maskImg = glyphMaskImage(text, font, &glyphSize);
+
+    gGlassHost.bounds = CGRectMake(0, 0, glyphSize.width, glyphSize.height);
+    gGlassHost.center = gClockLabel.center;
+    gBlurBackdrop.frame = gGlassHost.bounds;
+    gTintView.frame = gGlassHost.bounds;
+
+    if (maskImg) {
+        gBlurMaskLayer.frame = gGlassHost.bounds;
+        gTintMaskLayer.frame = gGlassHost.bounds;
+        gBlurMaskLayer.contents = (__bridge id)maskImg.CGImage;
+        gTintMaskLayer.contents = (__bridge id)maskImg.CGImage;
+        gBlurBackdrop.layer.mask = gBlurMaskLayer;
+        gTintView.layer.mask = gTintMaskLayer;
+    }
+
+    // 模糊强度：UIVisualEffectView 档位固定，用整体 alpha 近似 0–20 区间
+    gBlurBackdrop.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 10.0);
+
+    // 染色 alpha：按深浅模式选择浅色 / 深色染色值
+    BOOL dark;
+    if ([gTintMode isEqualToString:@"light"]) dark = NO;
+    else if ([gTintMode isEqualToString:@"dark"]) dark = YES;
+    else dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    gTintView.alpha = dark ? gDarkTint : gLightTint;
+    gTintView.backgroundColor = dark ? [UIColor colorWithWhite:0.1 alpha:1.0]
+                                     : [UIColor whiteColor];
 }
 
 // ===================== 样式应用（必须主线程；从磁盘读盘只在这里与定时器状态切换时调用） =====================
@@ -515,8 +685,8 @@ static void applyStyles(void) {
     }
 
     NSDictionary *prefs = loadPrefs();
-    gPrefsEnabled = readBool(prefs, @"Enable", YES);
-    gClockEnabled = readBool(prefs, @"ClockEnabled", YES);
+    gPrefsEnabled  = readBool(prefs, @"Enable", YES);
+    gClockEnabled  = readBool(prefs, @"ClockEnabled", YES);
     gHideStockTime = readBool(prefs, @"HideStockTime", YES);
 
     if (!gPrefsEnabled) {
@@ -530,30 +700,50 @@ static void applyStyles(void) {
     relinkIfNeeded();
     if (!gContainer) return;
 
+    // 基本
     gClockSize    = readFloat(prefs, @"ClockSize", 110);
     gClockOffsetY = readFloat(prefs, @"ClockVerticalOffset", 0);
-    gBlurRadius  = readFloat(prefs, @"Blur", 20);
-    gHighlightAlpha = readFloat(prefs, @"HighlightAlpha", 0.5);
-    gTintAlpha   = readFloat(prefs, @"TintAlpha", 0.3);
-    gFPS         = MAX(1, MIN(120, readInt(prefs, @"FPS", 60)));
+    gFPS          = MAX(1, MIN(120, readInt(prefs, @"FPS", 60)));
+
+    // 玻璃
+    gGlassEnabled = readBool(prefs, @"GlassEnabled", YES);
+    gBezelWidth   = clampFloat(readFloat(prefs, @"BezelWidth", 0.5), 0, 10);
+    gBlurRadius   = clampFloat(readFloat(prefs, @"Blur", 5.0), 0, 20);
+    gLightTint    = clampFloat(readFloat(prefs, @"LightTintAlpha", 0.10), 0, 1);
+    gDarkTint     = clampFloat(readFloat(prefs, @"DarkTintAlpha", 0.10), 0, 1);
+    gTintMode     = readString(prefs, @"TintOverrideMode", @"system");
+
+    // 可变字体
+    gPresetFontEnabled = readBool(prefs, @"PresetFontEnabled", YES);
     id fontChoice = prefs[@"FontName"];
     gFontFileName = ([fontChoice isKindOfClass:[NSString class]] && [(NSString *)fontChoice length])
                     ? [((NSString *)fontChoice) copy] : kTime2BuiltinFontFile;
+    gFontWeight   = clampFloat(readFloat(prefs, @"FontWeight", 400), 1, 1000);
+    gSizeScale    = clampFloat(readFloat(prefs, @"SizeScale", 1.0), 0.5, 3.0);
+    gFontWidth    = clampFloat(readFloat(prefs, @"FontWidth", 100), 60, 100);
+    gFontHeight   = clampFloat(readFloat(prefs, @"FontHeight", 100), 100, 500);
+    gFontSoftness = clampFloat(readFloat(prefs, @"FontSoftness", 70), 0, 100);
+
+    // 避让
+    gAvoidNotifications = readBool(prefs, @"AvoidNotifications", YES);
 
     gContainer.hidden = NO;
     [gContainer.superview bringSubviewToFront:gContainer];
 
+    scanAvoidance();
     relayoutViews();
     refreshTexts();
     dumpAndHideNative();
 
     writeLog([NSString stringWithFormat:
-        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 字号=%.0f 时钟偏移=%.0f 字体=%@ FPS=%ld 模糊=%.0f 高光=%.2f 染色=%.2f",
-        gPrefsEnabled, gClockEnabled, gHideStockTime, gClockSize,
-        gClockOffsetY, gFontFileName, (long)gFPS, gBlurRadius, gHighlightAlpha, gTintAlpha]);
+        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 基础字号=%.0f 倍率=%.2f 偏移=%.0f 字体=%@ FPS=%ld | 玻璃=%d 边缘=%.1f 模糊=%.1f 浅染=%.2f 深染=%.2f 模式=%@ | 粗细=%.0f 宽=%.0f 高=%.0f 柔和=%.0f 避让=%d",
+        gPrefsEnabled, gClockEnabled, gHideStockTime, gClockSize, gSizeScale,
+        gClockOffsetY, gFontFileName, (long)gFPS,
+        gGlassEnabled, gBezelWidth, gBlurRadius, gLightTint, gDarkTint, gTintMode,
+        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gAvoidNotifications]);
 }
 
-// ===================== 定时器（GCD，仅锁屏可见时运行；时钟只到分钟，1 秒轮询分钟切换） =====================
+// ===================== 定时器（GCD，仅锁屏可见时运行；1 秒轮询分钟切换 + 卡片避让） =====================
 static void startTimerIfNeeded(void) {
     if (gTimer || !gLockVisible) return;
     gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -563,10 +753,18 @@ static void startTimerIfNeeded(void) {
         if (!gLockVisible) return;
         NSCalendar *cal = [NSCalendar currentCalendar];
         NSInteger minute = [cal component:NSCalendarUnitMinute fromDate:[NSDate date]];
+
+        CGFloat prevTopY = gAvoidTopY;
+        scanAvoidance();
+        BOOL avoidanceChanged = (gAvoidTopY != prevTopY);
+
         if (minute != gLastMinute) {
             gLastMinute = minute;
             refreshTexts();
             dumpAndHideNative();
+            relayoutViews();
+        } else if (avoidanceChanged) {
+            relayoutViews();
         }
     });
     dispatch_resume(gTimer);
@@ -622,7 +820,7 @@ static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStrin
 
 // ===================== 加载入口 =====================
 %ctor {
-    writeLog(@"Time2 已加载（诊断安全版：仅 sweep 兜底，无私有类 hook）");
+    writeLog(@"Time2 已加载（v1.0.0-3：字形磨砂 + 可变字体轴 + 通知避让，仅 sweep 兜底，无私有类 hook）");
     @autoreleasepool {
         dispatch_async(dispatch_get_main_queue(), ^{ registerCustomFonts(); });
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),

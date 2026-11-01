@@ -9,24 +9,17 @@
 	<key>items</key>
 	<array>
 
-		<!-- 总开关 -->
+		<!-- 基本设置 -->
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>总开关</string>
-			<key>footerText</key><string>关闭后插件完全不生效，锁屏恢复系统原生时间；系统原生日期始终保留。</string>
+			<key>label</key><string>基本设置</string>
+			<key>footerText</key><string>关闭总开关后插件完全不生效，锁屏恢复系统原生时间；系统原生日期始终保留。</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSwitchCell</string>
 			<key>label</key><string>启用时间2</string>
 			<key>key</key><string>Enable</string>
 			<key>default</key><true/>
-		</dict>
-
-		<!-- 大字时钟 -->
-		<dict>
-			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>大字时钟</string>
-			<key>footerText</key><string>24 小时制 HH:mm，冒号为两个小圆点，不带秒；系统原生日期保留显示。垂直偏移正数下移、负数上移。帧率上限控制刷新频率，60 为满帧。</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSwitchCell</string>
@@ -42,7 +35,7 @@
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>时钟字号</string>
+			<key>label</key><string>基础字号</string>
 			<key>key</key><string>ClockSize</string>
 			<key>default</key><real>110</real>
 			<key>min</key><real>40</real>
@@ -68,15 +61,88 @@
 			<key>showValue</key><true/>
 		</dict>
 
-		<!-- 预设字体（静态选项；内置 axs66.otf 随包，系统细体为回退） -->
+		<!-- 玻璃效果（主进程可近似项；玻璃厚度/折射系数/折射强度依赖 backboardd Metal，本版隐藏） -->
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>预设字体</string>
-			<key>footerText</key><string>选择时钟使用的字体；默认随包内置 axs66.otf。其它字体可放入 /var/mobile/Time2/Fonts 后在主版本开放选择。</string>
+			<key>label</key><string>玻璃效果</string>
+			<key>footerText</key><string>磨砂与染色只落在时钟笔画内部，不形成背景方框。玻璃厚度、折射系数、折射强度依赖独立 Metal 渲染进程，本版本暂不开放。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>启用玻璃时钟</string>
+			<key>key</key><string>GlassEnabled</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>边缘宽度</string>
+			<key>key</key><string>BezelWidth</string>
+			<key>default</key><real>0.5</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>10</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>模糊强度</string>
+			<key>key</key><string>Blur</string>
+			<key>default</key><real>5.0</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>20</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>浅色染色</string>
+			<key>key</key><string>LightTintAlpha</string>
+			<key>default</key><real>0.10</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>1</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>深色染色</string>
+			<key>key</key><string>DarkTintAlpha</string>
+			<key>default</key><real>0.10</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>1</real>
+			<key>showValue</key><true/>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSListItemsCell</string>
-			<key>label</key><string>时钟字体</string>
+			<key>label</key><string>深浅模式</string>
+			<key>key</key><string>TintOverrideMode</string>
+			<key>default</key><string>system</string>
+			<key>validTitles</key>
+			<array>
+				<string>跟随系统</string>
+				<string>浅色</string>
+				<string>深色</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>system</string>
+				<string>light</string>
+				<string>dark</string>
+			</array>
+		</dict>
+
+		<!-- 预设字体（axs66.otf 为可变字体：粗细/宽度/高度/柔和走字体轴，大小为字号倍率） -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>预设字体</string>
+			<key>footerText</key><string>粗细、宽度、高度、柔和由内置可变字体轴驱动；字体大小为相对基础字号的倍率。选择系统细体时忽略可变字体轴。</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>启用预设字体</string>
+			<key>key</key><string>PresetFontEnabled</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSListItemsCell</string>
+			<key>label</key><string>选择字体</string>
 			<key>key</key><string>FontName</string>
 			<key>default</key><string>axs66.otf</string>
 			<key>validTitles</key>
@@ -90,39 +156,63 @@
 				<string>system-thin</string>
 			</array>
 		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>字体粗细</string>
+			<key>key</key><string>FontWeight</string>
+			<key>default</key><real>400</real>
+			<key>min</key><real>1</real>
+			<key>max</key><real>1000</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>字体大小</string>
+			<key>key</key><string>SizeScale</string>
+			<key>default</key><real>1.0</real>
+			<key>min</key><real>0.5</real>
+			<key>max</key><real>3.0</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>字体宽度</string>
+			<key>key</key><string>FontWidth</string>
+			<key>default</key><real>100</real>
+			<key>min</key><real>60</real>
+			<key>max</key><real>100</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>字体高度</string>
+			<key>key</key><string>FontHeight</string>
+			<key>default</key><real>100</real>
+			<key>min</key><real>100</real>
+			<key>max</key><real>500</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>字体柔和</string>
+			<key>key</key><string>FontSoftness</string>
+			<key>default</key><real>70</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>100</real>
+			<key>showValue</key><true/>
+		</dict>
 
-		<!-- 玻璃近似（第一版：模糊 + 高光 + 染色，不含折射/色散/菲涅尔） -->
+		<!-- 避让 -->
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>玻璃质感（基础近似）</string>
-			<key>footerText</key><string>背景模糊、顶部高光渐变与整体染色近似；折射、色散、菲涅尔反光、渐变描边与可变字体留待后续版本。</string>
+			<key>label</key><string>通知避让</string>
+			<key>footerText</key><string>通知卡片或播放器卡片上推出现时，时钟整体上移避让；卡片收起后回到原位。</string>
 		</dict>
 		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>模糊强度</string>
-			<key>key</key><string>Blur</string>
-			<key>default</key><real>20</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>40</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>高光强度</string>
-			<key>key</key><string>HighlightAlpha</string>
-			<key>default</key><real>0.5</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>1</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>染色强度</string>
-			<key>key</key><string>TintAlpha</string>
-			<key>default</key><real>0.3</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>1</real>
-			<key>showValue</key><true/>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>label</key><string>通知 / 播放器出现时避让</string>
+			<key>key</key><string>AvoidNotifications</string>
+			<key>default</key><true/>
 		</dict>
 
 	</array>

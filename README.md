@@ -1,21 +1,23 @@
 # 时间2（Time2）
 
-复刻 BigTime 5.2.0 锁屏超大细体时钟玻璃质感的独立 Theos rootless 插件。
+复刻 BigTime 5.2.0 锁屏字形磨砂时钟的独立 Theos rootless 插件。
 模块化设计，后续可整体平移并入 LockTime 主插件。
 
-## 本版功能
+## 本版功能（v1.0.0-3）
 
 - 隐藏系统原生锁屏时间；系统原生日期 / 星期保留原样显示；
 - 24 小时制大字时钟 `HH:mm`（冒号两个小圆点、不带秒）；
-- 预设字体：随包内置 `axs66.otf`，面板可切换「内置 axs66 / 系统细体」；
-- 时钟字号、垂直偏移、帧率上限可调；
-- 基础玻璃近似：背景模糊 + 顶部高光渐变 + 整体染色（三项强度可调）；
+- **字形磨砂**：模糊与染色只被字形遮罩限定在时钟笔画内部，笔画外透明，不出现背景矩形框；
+- **可变字体**（内置 `axs66.otf` / SF Adaptive Soft Numeric）：粗细 wght、宽度 wdth、
+  高度 HGHT、柔和 SOFT 四个字体轴可调；大小 = 基础字号 × 大小倍率；可切换系统细体；
+- 玻璃组：边缘宽度、模糊强度、浅色染色、深色染色、深浅模式（跟随系统 / 浅色 / 深色）；
+- **通知 / 播放器避让**：通知卡片或播放器卡片上推出现时时钟整体上移，收起后回到原位；
 - 设置面板实时生效（Darwin 通知），关闭总开关恢复系统原生时间。
 
 ## 暂不包含（后续版本）
 
-渐变填充、文字描边、可变字体五轴、颜色选择器、农历 / 日期自定义、OTF/TTF 手动导入下拉、
-通知上推高度联动、陀螺仪镜面姿态、backboardd Metal 折射 / 色散 / 菲涅尔反光。
+渐变填充、颜色选择器、农历 / 日期自定义、OTF/TTF 手动导入下拉、陀螺仪镜面姿态；
+玻璃厚度、折射系数、折射强度依赖 backboardd 独立 Metal 渲染进程，主进程暂不实现。
 
 ## 工程信息
 
@@ -35,7 +37,7 @@
 ```
 time2/
 ├── Makefile / Time2_Build.mk / build.sh / control / Time2.plist
-├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、定时器、生命周期、样式
+├── Hooks/Time2.xm              # 主 hook：挂载、隐藏、可变字体、字形磨砂层、避让、定时器
 ├── Sources/clockformat.{h,m}   # HH:mm 格式化
 ├── Time2Prefs/                 # PreferenceLoader 设置 bundle
 ├── layout/                     # 安装布局（面板入口 + 内置字体）
@@ -50,16 +52,17 @@ time2/
 ## 并入 LockTime 的迁移点
 
 `Hooks/Time2.xm` 顶部「常量」段集中了域、路径、日志、通知名与内置字体文件名；
-并入主插件时替换该段常量，并把 `gClockLabel / gGlassBlur / gTintOverlay / gHighlightLayer`
-等视图状态与 `applyStyles` 的样式段接入主插件现有容器即可。
+并入主插件时替换该段常量，并把 `gContainer / gGlassHost / gBlurBackdrop / gTintView /
+gClockLabel` 等视图状态与 `applyStyles` 的样式段接入主插件现有容器即可。
 
 ## 实现说明（诊断安全版）
 
 - 本版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；原生时间隐藏只走
   视图树 sweep 文本特征兜底，生命周期由系统公开通知 + 启动延时 sweep 驱动。
-- 玻璃层级自下而上：模糊底板 `gGlassBlur`（`UIVisualEffectView`，thin material）→
-  染色层 `gTintOverlay` → 顶部高光 `gHighlightLayer`（`CAGradientLayer`）→ 时钟文字
-  `gClockLabel`；参考开源 Liquid Glass 回退实现 Theseus `VisualEffectFallbackView` 的分层方式，
-  所有子层挂在自定义容器下，不向 `UIVisualEffectView` 内部塞子视图。
-- 真机日志路径 `/var/mobile/Time2.log`：先回收锚点 / 标签诊断日志，确认真实类名与层级后，
-  再按 BigTime 反编译规格补回精确 hook。
+- 渲染层级自下而上：全屏 `gContainer` → 字形磨砂宿主 `gGlassHost`（`gBlurBackdrop`
+  模糊层 + `gTintView` 染色层，两层各自挂独立字形 mask layer，mask 为同文字同字体离屏
+  渲染的白字透明底图像）→ 最上层清晰时钟 `gClockLabel`；模糊 / 染色只在笔画区域可见。
+- 避让只读取通知 / 播放器候选视图 frame，不 hook `setFrame:` / `setCenter:`，不修改系统
+  视图位置；高频回调只读缓存参数，不重读磁盘 plist。
+- 真机日志路径 `/var/mobile/Time2.log`：`[ANCHOR-*]` 锚点诊断、`[AVOID-DIAG]` 通知 /
+  播放器命中诊断、`[STYLE]` 生效参数；回收后可按真机真实类名回填精确扫描集合。
