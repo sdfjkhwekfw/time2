@@ -480,7 +480,7 @@ static UIView *findNativeAnchor(void) {
     return anchor;
 }
 
-// ===================== 自定义视图构建（字形磨砂：模糊 / 染色只落在笔画内） =====================
+// ===================== 自定义视图构建（字形磨砂：模糊 / 染色只落在笔画内，字体本身是磨砂玻璃质感） =====================
 static UIBlurEffectStyle thinBlurStyleForDark(BOOL dark) {
     return dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
                 : UIBlurEffectStyleSystemUltraThinMaterialLight;
@@ -586,17 +586,11 @@ static void refreshTexts(void) {
     if (!gClockLabel) return;
     NSString *text = clockText();
     UIFont *font = currentClockFont();
-    NSMutableAttributedString *mas =
-        [[NSMutableAttributedString alloc] initWithString:text
+    // 整字玻璃块模式：文字清晰白色，不加描边
+    gClockLabel.attributedText =
+        [[NSAttributedString alloc] initWithString:text
             attributes:@{ NSFontAttributeName: font,
-                          NSForegroundColorAttributeName: [UIColor colorWithWhite:0.96 alpha:0.92] }];
-    if (gBezelWidth > 0) {
-        [mas addAttribute:NSStrokeWidthAttributeName value:@(gBezelWidth)
-                    range:NSMakeRange(0, mas.length)];
-        [mas addAttribute:NSStrokeColorAttributeName value:[UIColor colorWithWhite:0.96 alpha:0.92]
-                    range:NSMakeRange(0, mas.length)];
-    }
-    gClockLabel.attributedText = mas;
+                          NSForegroundColorAttributeName: [UIColor colorWithWhite:0.96 alpha:0.95] }];
 }
 
 // ===================== 原生视图隐藏（只认锁屏大时钟；跳过状态栏 / 切换器 / 通知播放器子树 / 自身子树） =====================
@@ -682,7 +676,10 @@ static NSSet<NSString *> *cardContainerClassNames(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         set = [NSSet setWithArray:@[
-            @"NCNotificationShortLookView", @"NCNotificationLongLookView", @"PLPlatterView",
+            @"NCNotificationShortLookView", @"NCNotificationLongLookView",
+            @"NCNotificationStructuredListCellView", @"NCNotificationListViewCell",
+            @"PLPlatterView", @"PLPlatterContainerView",
+            @"CCCPPlatterViewControllerView",
         ]];
     });
     return set;
@@ -693,6 +690,8 @@ static BOOL isCardContainer(UIView *v) {
     NSString *cls = NSStringFromClass([v class]);
     if ([cardContainerClassNames() containsObject:cls]) return YES;
     if ([cls hasPrefix:@"MRUNowPlaying"]) return YES;  // 锁屏播放器 NowPlaying 容器族
+    if ([cls hasPrefix:@"NCNotification"]) return YES;  // 放宽：所有 NCNotification 开头的都算
+    if ([cls hasPrefix:@"PLPlatter"]) return YES;  // 放宽：所有 PLPlatter 开头的都算
     return NO;
 }
 
@@ -733,15 +732,30 @@ static UIFont *currentClockFont(void) { return clockFontWithHeight(currentHeight
 // 计算目标收缩量：卡片顶部进入时钟下沿上方 220pt 避让带，越往上 t 越大
 static void updateTargetShrink(void) {
     gTargetShrink = 0;
-    if (!gClockLabel || CGRectIsEmpty(gSourceFrame)) return;
+    if (!gClockLabel) return;
     if (gNearestCardTopY == INFINITY) return;
-    CGFloat cy = gClockLabel.center.y;
-    CGFloat h = gClockLabel.bounds.size.height;
-    if (h < 10) h = gSourceFrame.size.height;
-    CGFloat clockBottom = cy + h / 2.0;
-    const CGFloat kAvoidRange = 220.0;  // pt，卡片从时钟下沿向上逼近的触发带（首轮保守初值，真机再调）
+
+    // 时钟下沿：优先用 gClockLabel 实际位置，兜底用 gSourceFrame，再兜底用屏幕 30% 高度
+    CGFloat clockBottom;
+    if (!CGRectIsEmpty(gSourceFrame)) {
+        clockBottom = CGRectGetMaxY(gSourceFrame);
+    } else if (gClockLabel.bounds.size.height > 10) {
+        clockBottom = gClockLabel.center.y + gClockLabel.bounds.size.height / 2.0;
+    } else {
+        CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
+        clockBottom = screenH * 0.35;  // 兜底：默认时钟在屏幕上方 35%
+    }
+
+    const CGFloat kAvoidRange = 300.0;  // pt，放宽触发带让压缩更明显
     CGFloat gap = clockBottom - gNearestCardTopY;  // >0：卡片顶部已进入时钟下沿上方
     if (gap > 0) gTargetShrink = clampFloat(gap / kAvoidRange, 0.0, 1.0);
+
+    // 调试日志
+    if (gTargetShrink > 0.01) {
+        writeLog([NSString stringWithFormat:
+            @"[SHRINK] clockBottom=%.0f cardTop=%.0f gap=%.0f target=%.2f",
+            clockBottom, gNearestCardTopY, gap, gTargetShrink]);
+    }
 }
 
 // 时钟基准位置：水平居中、垂直对齐原生大时钟基准 frame 中心 + 偏移；不随卡片物理平移
