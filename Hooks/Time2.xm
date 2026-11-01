@@ -1,17 +1,18 @@
 //
 //  Time2.xm
-//  时间2（Time2）— 复刻 BigTime 精简版（独立新插件，不依赖其它主插件）
+//  时间2（Time2）— 仿 iOS26 原生锁屏时间，按老版 BigTime 纯净口径裁剪（独立新插件，不依赖其它主插件）
 //
-//  v1.0.0-8 范围（第三轮反馈复盘后重构）：
+//  本版范围（对齐老版 BigTime 提取包实证）：
 //    - 隐藏系统原生时间；系统原生日期 / 星期保留系统原样，本插件不渲染日期
-//    - 24h HH:mm 大字时钟；内置 axs66.otf（SF Adaptive Soft Numeric 可变字体）
+//    - 24h HH:mm 大字时钟；固定内置 axs66.otf 可变字体，不提供字体选择 / 系统细体回退
 //    - 字体链对齐 BigTime 实证：NSData → CGDataProviderCreateWithCFData → CGFontCreateWithDataProvider
 //      → CTFontCreateWithGraphicsFont → kCTFontVariationAttribute 设轴；不做进程字体表注册，不存在 code=305
-//    - 可变字体轴：粗细 wght / 宽度 wdth / 高度 HGHT / 柔和 SOFT；大小 = 基础字号 × 大小倍率
+//    - 可变字体轴：粗细 wght / 宽度 wdth / 高度 HGHT / 柔和 SOFT；大小 = 固定基准 pt × 大小倍率（无独立基础字号滑杆）
 //    - 字形磨砂：模糊 / 染色只被字形遮罩限定在笔画内部，笔画外透明，不形成背景矩形框
-//    - 联动：测量最近通知 / 播放器卡片顶部，逼近时动态下压 HGHT 高度轴 + 缩字号 + 降 alpha，离开后平滑回弹；
-//      时钟基准位置固定，不把被隐藏的原生大时钟标签当作可移动 frame 去物理平移
-//    - 玻璃厚度 / 折射系数 / 折射强度依赖 backboardd Metal，本版本不开放
+//    - 联动（仿 iOS26 原生回缩，老版 DynamicHeightAxis 实证）：测量最近通知 / 播放器卡片顶部，逼近时只下压
+//      HGHT 高度轴把数字纵向压扁；字号倍率、宽度、透明度、位置全部保持不变；卡片离开后高度轴平滑回弹。
+//      时钟基准位置固定，不物理平移；不缩字号、不变淡、玻璃不随收缩衰减。
+//    - 玻璃厚度 / 折射系数 / 折射强度依赖 backboardd Metal，本版本不开放；镜面 / 滚动联动 / 外链 / 重置均不做
 //
 //  安全纪律（技能 ios-rootless-theos-tweak 红线）：
 //    - 本版不 hook 任何未经真机日志确认的 SpringBoard 私有控制器 / 视图类；
@@ -37,8 +38,6 @@ static NSString *const kTime2LogPath  = @"/var/mobile/Time2.log";
 // 随包内置字体目录：rootless 前缀下（layout/Library/Time2/Fonts → /var/jb/Library/Time2/Fonts）
 // ROOT_PATH_NS 为运行时调用，不能用于 const 编译期初始化，注册时再取路径
 static NSString *const kTime2BuiltinFontSubdir = @"/Library/Time2/Fonts";
-// 用户可替换 / 追加字体目录：运行时创建，不随包安装
-static NSString *const kTime2UserFontsDir = @"/var/mobile/Time2/Fonts";
 static NSString *const kTime2PrefsChangedNotification = @"com.xiaoyu.time2.prefschanged";
 // 随包内置字体文件名（位于 kTime2BuiltinFontSubdir）
 static NSString *const kTime2BuiltinFontFile = @"axs66.otf";
@@ -113,8 +112,7 @@ static NSMutableDictionary<NSString *, NSValue *> *gCGFontMap = nil;
 static NSMutableDictionary<NSString *, NSString *> *gFontPSMap = nil;
 // 文件名 -> NSURL（路径记录与诊断）
 static NSMutableDictionary<NSString *, NSURL *> *gFontURLMap = nil;
-// 面板所选字体文件名（内置 axs66.otf；system-thin = 系统细体）
-static NSString *gFontFileName = nil;
+// 本版字体固定内置 kTime2BuiltinFontFile，不提供面板字体选择，不回退系统细体。
 
 static CGFontRef cachedCGFont(NSString *key) {
     if (!key.length) return NULL;
@@ -124,55 +122,41 @@ static CGFontRef cachedCGFont(NSString *key) {
 
 static void registerCustomFonts(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    [fm createDirectoryAtPath:kTime2UserFontsDir withIntermediateDirectories:YES attributes:nil error:nil];
     if (!gFontDataMap) gFontDataMap = [NSMutableDictionary dictionary];
     if (!gCGFontMap)  gCGFontMap  = [NSMutableDictionary dictionary];
     if (!gFontPSMap)  gFontPSMap  = [NSMutableDictionary dictionary];
     if (!gFontURLMap) gFontURLMap = [NSMutableDictionary dictionary];
 
-    NSArray<NSString *> *fontDirs = @[ROOT_PATH_NS(kTime2BuiltinFontSubdir), kTime2UserFontsDir];
-    for (NSString *dir in fontDirs) {
-        if (!dir.length) continue;
-        BOOL isDir = NO;
-        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) {
-            writeLog([NSString stringWithFormat:@"[FONT] 目录不存在或不可读: %@", dir]);
-            continue;
-        }
-        NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[];
-        writeLog([NSString stringWithFormat:@"[FONT] 扫描目录 %@ 共 %lu 个条目", dir, (unsigned long)files.count]);
-        for (NSString *name in files) {
-            NSString *lower = name.lowercaseString;
-            if (![lower hasSuffix:@".ttf"] && ![lower hasSuffix:@".otf"]) continue;
-            NSString *path = [dir stringByAppendingPathComponent:name];
-            NSURL *url = [NSURL fileURLWithPath:path];
-            gFontURLMap[name] = url;
-            if (gCGFontMap[name]) continue;  // 已加载，幂等跳过
-            NSData *data = [NSData dataWithContentsOfFile:path options:0 error:nil];
-            if (!data.length) {
-                writeLog([NSString stringWithFormat:@"[FONT] 文件不可读或为空: %@", path]);
-                continue;
-            }
-            CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-            if (!provider) {
-                writeLog([NSString stringWithFormat:@"[FONT] DataProvider 创建失败: %@", name]);
-                continue;
-            }
-            CGFontRef cg = CGFontCreateWithDataProvider(provider);
-            CGDataProviderRelease(provider);
-            if (!cg) {
-                writeLog([NSString stringWithFormat:@"[FONT] CGFontCreateWithDataProvider 失败: %@", name]);
-                continue;
-            }
-            gFontDataMap[name] = data;
-            gCGFontMap[name] = [NSValue valueWithPointer:cg];
-            CFStringRef psRef = CGFontCopyPostScriptName(cg);
-            if (psRef) gFontPSMap[name] = (__bridge_transfer NSString *)psRef;
-            writeLog([NSString stringWithFormat:@"[FONT] 已加载 %@ -> PS=%@ 字节=%lu",
-                      name, gFontPSMap[name] ?: @"(nil)", (unsigned long)data.length]);
-        }
+    // 本版只加载随包内置 axs66.otf；不扫描用户字体目录，不提供面板字体选择。
+    if (gCGFontMap[kTime2BuiltinFontFile]) return;  // 已加载，幂等跳过
+    NSString *dir = ROOT_PATH_NS(kTime2BuiltinFontSubdir);
+    if (!dir.length) return;
+    NSString *path = [dir stringByAppendingPathComponent:kTime2BuiltinFontFile];
+    gFontURLMap[kTime2BuiltinFontFile] = [NSURL fileURLWithPath:path];
+
+    BOOL exists = NO;
+    if (![fm fileExistsAtPath:path isDirectory:&exists]) {
+        writeLog([NSString stringWithFormat:@"[FONT] 内置字体不存在: %@", path]);
+        return;
     }
-    writeLog([NSString stringWithFormat:@"[FONT] 最终已加载 CGFont %lu 个: %@",
-              (unsigned long)gCGFontMap.count, gFontPSMap]);
+    NSData *data = [NSData dataWithContentsOfFile:path options:0 error:nil];
+    if (!data.length) {
+        writeLog([NSString stringWithFormat:@"[FONT] 内置字体不可读或为空: %@", path]);
+        return;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) { writeLog(@"[FONT] DataProvider 创建失败（内置 axs66）"); return; }
+    CGFontRef cg = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (!cg) { writeLog(@"[FONT] CGFontCreateWithDataProvider 失败（内置 axs66）"); return; }
+
+    gFontDataMap[kTime2BuiltinFontFile] = data;
+    gCGFontMap[kTime2BuiltinFontFile] = [NSValue valueWithPointer:cg];
+    CFStringRef psRef = CGFontCopyPostScriptName(cg);
+    if (psRef) gFontPSMap[kTime2BuiltinFontFile] = (__bridge_transfer NSString *)psRef;
+    writeLog([NSString stringWithFormat:@"[FONT] 已加载内置 %@ -> PS=%@ 字节=%lu",
+              kTime2BuiltinFontFile, gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)",
+              (unsigned long)data.length]);
 }
 
 // ===================== 全局视图状态 =====================
@@ -191,7 +175,8 @@ static NSInteger gFrameCount = 0;   // DisplayLink 帧计数，用于低频刷�
 
 // 当前生效的样式参数（高频回调内只读取，不重读盘）
 // 基本
-static CGFloat gClockSize = 110;          // 基础字号 pt
+// 固定基准字号 pt（老版无独立基础字号滑杆；最终字号 = 基准 pt × 大小倍率 gSizeScale）
+static const CGFloat kBaseClockSize = 110.0;
 static CGFloat gClockOffsetY = 0;
 static NSInteger gFPS = 60;
 // 玻璃
@@ -222,7 +207,7 @@ static CGFloat       gShrink = 0;                    // 当前平滑收缩量（
 static CFAbsoluteTime gLastCardScan = 0;             // 卡片测量节流时间戳
 
 // ===================== 可变字体构造（axs66 fvar 实测轴：wght / wdth / HGHT / SOFT） =====================
-// 最终字号 = 基础字号 × 大小倍率；避让收缩时由调用方下压 HGHT 高度轴、缩放倍率、降低透明度。
+// 最终字号 = 固定基准 pt × 大小倍率；回缩时只下压传入的 HGHT 高度轴，不缩放倍率、不调透明度。
 static NSDictionary<NSString *, NSNumber *> *variationAxes(CGFloat height) {
     NSMutableDictionary<NSString *, NSNumber *> *d = [NSMutableDictionary dictionary];
     d[@"wght"] = @(clampFloat(gFontWeight, 1, 1000));
@@ -261,15 +246,11 @@ static UIFont *uifontFromCTFont(CTFontRef ct, CGFloat size) {
     return [UIFont fontWithDescriptor:ud size:size];
 }
 
-// height：HGHT 轴目标值；scale：在大小倍率基础上再乘的避让缩放系数（1.0 = 用户设定倍率）。
-static UIFont *clockFontWithHeight(CGFloat height, CGFloat scale) {
-    CGFloat size = gClockSize * gSizeScale * scale;
-    NSString *choice = gFontFileName.length ? gFontFileName : kTime2BuiltinFontFile;
-    if ([choice isEqualToString:@"system-thin"] || !gPresetFontEnabled)
-        return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+// height：HGHT 轴目标值（回缩下压该轴）；字号恒为 固定基准 pt × 大小倍率，不另乘收缩系数。
+static UIFont *clockFontWithHeight(CGFloat height) {
+    CGFloat size = kBaseClockSize * gSizeScale;
 
-    CTFontRef ct = buildCustomCTFont(choice, size, height);
-    if (!ct) ct = buildCustomCTFont(kTime2BuiltinFontFile, size, height);
+    CTFontRef ct = buildCustomCTFont(kTime2BuiltinFontFile, size, height);
     if (ct) {
         CFStringRef psRef = CTFontCopyPostScriptName(ct);
         NSString *ps = psRef ? (__bridge_transfer NSString *)psRef : @"(nil)";
@@ -283,16 +264,22 @@ static UIFont *clockFontWithHeight(CGFloat height, CGFloat scale) {
             return f;
         }
         writeLog([NSString stringWithFormat:@"[FONT] CTFont 构造成功但 UIFont 转换失败 PS=%@", ps]);
+    } else {
+        writeLog(@"[FONT] 内置 axs66 字体构造失败");
     }
 
-    writeLog(@"[FONT] 自定义字体构造失败，回退系统细体");
-    return [UIFont systemFontOfSize:size weight:UIFontWeightThin];
+    // 最终兜底：仍走内置字体（无轴变体）；不使用系统细体，保证字形与面板轴口径一致
+    CTFontRef fallback = buildCustomCTFont(kTime2BuiltinFontFile, size, gFontHeight);
+    if (fallback) {
+        UIFont *f = uifontFromCTFont(fallback, size);
+        CFRelease(fallback);
+        if (f) return f;
+    }
+    return [UIFont systemFontOfSize:size weight:UIFontWeightLight];
 }
 
 // 前向声明：避让动态状态辅助与完整重排（定义在后文避让段 / 布局段）
 static CGFloat currentHeightAxis(void);
-static CGFloat currentScaleFactor(void);
-static CGFloat currentClockAlpha(void);
 static UIFont *currentClockFont(void);
 static void relayoutViews(void);
 
@@ -682,9 +669,10 @@ static void restoreNative(void) {
     gNativeTimeLabel = nil;  // 关闭插件后释放旧原生标签引用，避免残留指针
 }
 
-// ===================== BigTime 式避让收缩：测量最近通知 / 播放器卡片顶部，动态下压高度轴 =====================
-// 机制（参考视频 n00–n16 + ivar 实证）：时钟基准位置固定，不物理平移去追被隐藏的原生 label；
-// 卡片上推逼近时时钟变矮（HGHT 下压）、缩小、变淡；卡片离开后平滑回弹。对应 BigTime
+// ===================== 仿 iOS26 原生回缩：测量最近通知 / 播放器卡片顶部，只下压 HGHT 高度轴 =====================
+// 机制（老版 ivar 实证 + 真机视频核对）：时钟基准位置固定，不物理平移去追被隐藏的原生 label；
+// 卡片上推逼近时只把 HGHT 高度轴往下压、数字纵向压扁；字号倍率、宽度、透明度、位置保持不变，
+// 玻璃模糊 / 染色不随收缩衰减；卡片离开后高度轴平滑回弹。对应老版
 // cachedNearestNotificationTop / animatedDynamicHeightAxis / targetDynamicHeightAxis / applyDynamicHeightAxis:。
 // 全程只读系统视图 frame，不 hook setFrame:/setCenter:，不修改系统视图位置。
 
@@ -737,11 +725,10 @@ static void measureNearestCardTop(void) {
     gNearestCardTopY = bestTop;
 }
 
-// 由当前收缩量推导高度轴 / 字号缩放 / 透明度
+// 由当前收缩量推导目标高度轴；回缩只覆盖 HGHT，字号倍率 / 宽度 / 透明度不随 gShrink 改变。
+// 压扁下限为轴最小值 100（clampFloat 已在 variationAxes 内复核）。
 static CGFloat currentHeightAxis(void) { return gFontHeight + (100.0 - gFontHeight) * gShrink; }
-static CGFloat currentScaleFactor(void) { return 1.0 - 0.28 * gShrink; }
-static CGFloat currentClockAlpha(void) { return 1.0 - 0.35 * gShrink; }
-static UIFont *currentClockFont(void) { return clockFontWithHeight(currentHeightAxis(), currentScaleFactor()); }
+static UIFont *currentClockFont(void) { return clockFontWithHeight(currentHeightAxis()); }
 
 // 计算目标收缩量：卡片顶部进入时钟下沿上方 220pt 避让带，越往上 t 越大
 static void updateTargetShrink(void) {
@@ -775,7 +762,8 @@ static void syncClockPosition(void) {
     gGlassHost.center = gClockLabel.center;
 }
 
-// 每帧动态状态：平滑插值收缩量 → 位置稳定；收缩跨过阈值才重建字体 / 遮罩，否则只更新透明度
+// 每帧动态状态：平滑插值收缩量 → 位置固定；HGHT 变化跨过阈值才重建字体 / 遮罩。
+// 文字与玻璃 alpha 不随收缩改变，只在 relayoutViews 按用户设定的模糊 / 染色原值设置一次。
 static void applyDynamicState(void) {
     if (!gContainer || !gClockLabel || !gClockEnabled) return;
     gShrink += (gTargetShrink - gShrink) * 0.12;
@@ -786,21 +774,7 @@ static void applyDynamicState(void) {
     static CGFloat lastRebuildShrink = -1.0;
     if (fabs(gShrink - lastRebuildShrink) > 0.03) {
         lastRebuildShrink = gShrink;
-        relayoutViews();  // 内部按 currentClockFont / currentClockAlpha 重建字体与遮罩
-    } else {
-        gClockLabel.alpha = currentClockAlpha();
-        CGFloat shrinkDim = 1.0 - 0.20 * gShrink;
-        if (gBlurBackdrop) {
-            CGFloat base = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 10.0);
-            gBlurBackdrop.alpha = base * shrinkDim;
-        }
-        if (gTintView) {
-            BOOL dark;
-            if ([gTintMode isEqualToString:@"light"]) dark = NO;
-            else if ([gTintMode isEqualToString:@"dark"]) dark = YES;
-            else dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-            gTintView.alpha = (dark ? gDarkTint : gLightTint) * shrinkDim;
-        }
+        relayoutViews();  // 内部按 currentClockFont 重建字体与字形遮罩
     }
 }
 
@@ -843,17 +817,16 @@ static void relayoutViews(void) {
         gTintView.layer.mask = gTintMaskLayer;
     }
 
-    // 避让收缩：标签变淡，玻璃模糊 / 染色同步衰减
-    gClockLabel.alpha = currentClockAlpha();
-    CGFloat shrinkDim = 1.0 - 0.20 * gShrink;
-    gBlurBackdrop.alpha = ((gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 10.0)) * shrinkDim;
+    // 回缩不改变透明度：文字恒为 1.0；玻璃模糊 / 染色只按用户设定原值，不随收缩衰减。
+    gClockLabel.alpha = 1.0;
+    gBlurBackdrop.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 10.0);
 
     // 染色 alpha：按深浅模式选择浅色 / 深色染色值
     BOOL dark;
     if ([gTintMode isEqualToString:@"light"]) dark = NO;
     else if ([gTintMode isEqualToString:@"dark"]) dark = YES;
     else dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    gTintView.alpha = (dark ? gDarkTint : gLightTint) * shrinkDim;
+    gTintView.alpha = dark ? gDarkTint : gLightTint;
     gTintView.backgroundColor = dark ? [UIColor colorWithWhite:0.1 alpha:1.0]
                                      : [UIColor whiteColor];
 }
@@ -881,8 +854,7 @@ static void applyStyles(void) {
     relinkIfNeeded();
     if (!gContainer) return;
 
-    // 基本
-    gClockSize    = readFloat(prefs, @"ClockSize", 110);
+    // 基本（字号只走大小倍率，基准 pt 为代码内常量 kBaseClockSize，无独立基础字号滑杆）
     gClockOffsetY = readFloat(prefs, @"ClockVerticalOffset", 0);
     gFPS          = MAX(1, MIN(120, readInt(prefs, @"FPS", 60)));
 
@@ -894,11 +866,8 @@ static void applyStyles(void) {
     gDarkTint     = clampFloat(readFloat(prefs, @"DarkTintAlpha", 0.10), 0, 1);
     gTintMode     = readString(prefs, @"TintOverrideMode", @"system");
 
-    // 可变字体
+    // 可变字体（固定内置 axs66；PresetFontEnabled 关闭时不写可变轴，使用字体默认实例，不切系统字体）
     gPresetFontEnabled = readBool(prefs, @"PresetFontEnabled", YES);
-    id fontChoice = prefs[@"FontName"];
-    gFontFileName = ([fontChoice isKindOfClass:[NSString class]] && [(NSString *)fontChoice length])
-                    ? [((NSString *)fontChoice) copy] : kTime2BuiltinFontFile;
     gFontWeight   = clampFloat(readFloat(prefs, @"FontWeight", 400), 1, 1000);
     gSizeScale    = clampFloat(readFloat(prefs, @"SizeScale", 1.0), 0.5, 3.0);
     gFontWidth    = clampFloat(readFloat(prefs, @"FontWidth", 100), 60, 100);
@@ -919,11 +888,12 @@ static void applyStyles(void) {
     relayoutViews();
 
     writeLog([NSString stringWithFormat:
-        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 基础字号=%.0f 倍率=%.2f 偏移=%.0f 字体=%@ FPS=%ld | 玻璃=%d 边缘=%.1f 模糊=%.1f 浅染=%.2f 深染=%.2f 模式=%@ | 粗细=%.0f 宽=%.0f 高=%.0f 柔和=%.0f 原生标签=%d 收缩=%.2f",
-        gPrefsEnabled, gClockEnabled, gHideStockTime, gClockSize, gSizeScale,
-        gClockOffsetY, gFontFileName, (long)gFPS,
+        @"[STYLE] 开关=%d 时钟=%d 隐藏原生=%d 倍率=%.2f 偏移=%.0f 字体=%@ FPS=%ld | 玻璃=%d 边缘=%.1f 模糊=%.1f 浅染=%.2f 深染=%.2f 模式=%@ | 粗细=%.0f 宽=%.0f 高=%.0f 柔和=%.0f 可变轴=%d 原生标签=%d 收缩=%.2f",
+        gPrefsEnabled, gClockEnabled, gHideStockTime, gSizeScale,
+        gClockOffsetY, kTime2BuiltinFontFile, (long)gFPS,
         gGlassEnabled, gBezelWidth, gBlurRadius, gLightTint, gDarkTint, gTintMode,
-        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gNativeTimeLabel != nil, gShrink]);
+        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gPresetFontEnabled,
+        gNativeTimeLabel != nil, gShrink]);
 }
 
 // ===================== CADisplayLink 每帧驱动（对齐 BigTime AxsDisplayLinkDriver；非 1 秒定时器） =====================
@@ -1025,7 +995,7 @@ static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStrin
 
 // ===================== 加载入口 =====================
 %ctor {
-    writeLog(@"Time2 已加载（v1.0.0-8：CGDataProvider 字体链 + 可变四轴 + 卡片逼近动态收缩联动，仅 sweep 兜底，无私有类 hook）");
+    writeLog(@"Time2 已加载（仿 iOS26 原生回缩：固定内置 axs66 可变四轴；卡片逼近只下压 HGHT 高度轴，不缩字号/不变淡/玻璃不衰减；仅 sweep 兜底，无私有类 hook）");
     @autoreleasepool {
         dispatch_async(dispatch_get_main_queue(), ^{ registerCustomFonts(); });
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),

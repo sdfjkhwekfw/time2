@@ -35,15 +35,6 @@
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>基础字号</string>
-			<key>key</key><string>ClockSize</string>
-			<key>default</key><real>110</real>
-			<key>min</key><real>40</real>
-			<key>max</key><real>160</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
 			<key>label</key><string>时钟垂直偏移 (pt)</string>
 			<key>key</key><string>ClockVerticalOffset</string>
 			<key>default</key><real>0</real>
@@ -128,33 +119,17 @@
 			</array>
 		</dict>
 
-		<!-- 预设字体（axs66.otf 为可变字体：粗细/宽度/高度/柔和走字体轴，大小为字号倍率） -->
+		<!-- 可变字体（固定内置 axs66.otf：粗细/宽度/高度/柔和走字体轴，大小为字号倍率；不提供字体选择） -->
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>预设字体</string>
-			<key>footerText</key><string>粗细、高度、柔和由内置可变字体轴驱动；宽度轴在该字体上只能收窄（60–100），不能拉宽。字体大小为相对基础字号的倍率。选择系统细体时忽略可变字体轴。</string>
+			<key>label</key><string>字体</string>
+			<key>footerText</key><string>固定使用内置 axs66 可变字体。粗细、高度、柔和由字体轴驱动；宽度轴在该字体上只能收窄（60–100），不能拉宽；字体大小为固定基准字号的倍率。关闭“启用可变轴”时使用字体默认实例，不切换系统字体。</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSwitchCell</string>
-			<key>label</key><string>启用预设字体</string>
+			<key>label</key><string>启用可变轴</string>
 			<key>key</key><string>PresetFontEnabled</string>
 			<key>default</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSListItemsCell</string>
-			<key>label</key><string>选择字体</string>
-			<key>key</key><string>FontName</string>
-			<key>default</key><string>axs66.otf</string>
-			<key>validTitles</key>
-			<array>
-				<string>内置 axs66（默认）</string>
-				<string>系统细体</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>axs66.otf</string>
-				<string>system-thin</string>
-			</array>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
@@ -202,7 +177,7 @@
 			<key>showValue</key><true/>
 		</dict>
 
-		<!-- 避让联动：通知 / 播放器卡片逼近时时钟动态下压高度轴、缩小变淡，离开后平滑回弹（无需手动避让） -->
+		<!-- 回缩联动：通知 / 播放器卡片逼近时只下压字体高度轴把数字纵向压扁，不缩字号、不变淡、不移动位置；离开后高度轴平滑回弹（仿 iOS26 原生锁屏时间） -->
 
 	</array>
 </dict>

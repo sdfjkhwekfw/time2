@@ -8,16 +8,12 @@
 #import <UIKit/UIKit.h>
 
 static NSString *const kPrefsPath = @"/var/mobile/Library/Preferences/com.xiaoyu.time2.plist";
-static NSString *const kFontsDir  = @"/var/mobile/Time2/Fonts";
 static NSString *const kPrefsChangedNotification = @"com.xiaoyu.time2.prefschanged";
 
 @implementation Time2PrefsRootListController
 
 - (NSMutableArray *)specifiers {
     _specifiers = [self loadSpecifiersFromPlistName:@"Time2Root" target:self];
-    // 确保用户自定义字体目录存在；随包内置 axs66.otf 安装到 rootless 前缀下的独立目录
-    [[NSFileManager defaultManager] createDirectoryAtPath:kFontsDir
-                              withIntermediateDirectories:YES attributes:nil error:nil];
     return _specifiers;
 }
 
