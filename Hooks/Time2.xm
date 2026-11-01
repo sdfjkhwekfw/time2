@@ -348,8 +348,8 @@ static BOOL viewChainContainsNames(UIView *v, NSSet<NSString *> *names) {
 // 文本符合 HH:mm；排除状态栏（y<50）。播放器进度条、计时器、通知里的 0:41 / 1:01 一律不隐藏、不缓存。
 static BOOL isNativeClockLabel(UIView *v) {
     if (![v isKindOfClass:[UILabel class]]) return NO;
-    if (viewChainContainsNames(v, excludedSubtreeClassNames)) return NO;
-    if (!viewChainContainsNames(v, anchorClockClassNames)) return NO;
+    if (viewChainContainsNames(v, excludedSubtreeClassNames())) return NO;
+    if (!viewChainContainsNames(v, anchorClockClassNames())) return NO;
     NSString *text = ((UILabel *)v).text.length ? ((UILabel *)v).text : ((UILabel *)v).attributedText.string;
     if (!matchesTimeText(text)) return NO;
     UIWindow *w = v.window;
