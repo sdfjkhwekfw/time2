@@ -223,18 +223,23 @@ static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) 
     CGFontRef cg = cachedCGFont(key);
     if (!cg) return NULL;
     
+    // 先用 CGFont 创建基础字体
+    CTFontRef base = CTFontCreateWithGraphicsFont(cg, size, NULL, NULL);
+    if (!base) return NULL;
+    
     if (gPresetFontEnabled) {
-        // 带可变轴的字体：用 descriptor 设置可变轴，但必须指定 CGFont 本身
+        // 创建带可变轴的 descriptor
         NSDictionary *axes = variationAxes(height);
         NSDictionary *attrs = @{
             (id)kCTFontVariationAttribute: axes,
         };
-        CTFontRef out = CTFontCreateWithGraphicsFont(cg, size, NULL, (__bridge CFDictionaryRef)attrs);
+        CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+        CTFontRef out = CTFontCreateCopyWithAttributes(base, size, NULL, desc);
+        CFRelease(desc);
+        CFRelease(base);
         return out;
     } else {
-        // 不带可变轴，直接用默认实例
-        CTFontRef out = CTFontCreateWithGraphicsFont(cg, size, NULL, NULL);
-        return out;
+        return base;
     }
 }
 
