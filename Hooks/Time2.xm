@@ -224,21 +224,41 @@ static NSDictionary<NSString *, NSNumber *> *variationAxes(CGFloat height) {
 // 由缓存 CGFont 构造带可变轴的 CTFont；返回值需调用方 CFRelease。失败返回 NULL。
 static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) {
     NSString *psName = gFontPSMap[key];
-    if (!psName.length) return NULL;
+    if (!psName.length) {
+        writeLog(@"[FONT] buildCustomCTFont: psName 为空");
+        return NULL;
+    }
     
     // 先用 PostScript 名加载基础字体（字体已注册到字体管理器）
     CTFontRef base = CTFontCreateWithName((__bridge CFStringRef)psName, size, NULL);
-    if (!base) return NULL;
+    if (!base) {
+        writeLog([NSString stringWithFormat:@"[FONT] CTFontCreateWithName 失败 PS=%@", psName]);
+        return NULL;
+    }
+    
+    CFStringRef basePs = CTFontCopyPostScriptName(base);
+    writeLog([NSString stringWithFormat:@"[FONT] base 字体 PS=%@ size=%.1f",
+              basePs ? (__bridge_transfer NSString *)basePs : @"(nil)", size]);
     
     if (gPresetFontEnabled) {
         // 创建带可变轴的 descriptor
         NSDictionary *axes = variationAxes(height);
+        writeLog([NSString stringWithFormat:@"[FONT] 可变轴: %@", axes]);
         NSDictionary *attrs = @{
             (id)kCTFontVariationAttribute: axes,
         };
         CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
         CTFontRef out = CTFontCreateCopyWithAttributes(base, size, NULL, desc);
         CFRelease(desc);
+        
+        if (out) {
+            CFStringRef outPs = CTFontCopyPostScriptName(out);
+            writeLog([NSString stringWithFormat:@"[FONT] out 字体 PS=%@",
+                      outPs ? (__bridge_transfer NSString *)outPs : @"(nil)"]);
+        } else {
+            writeLog(@"[FONT] CTFontCreateCopyWithAttributes 返回 NULL");
+        }
+        
         CFRelease(base);
         return out;
     } else {
