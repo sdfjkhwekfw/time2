@@ -44,6 +44,15 @@
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
+			<key>label</key><string>时钟水平偏移 (pt)</string>
+			<key>key</key><string>ClockHorizontalOffset</string>
+			<key>default</key><real>0</real>
+			<key>min</key><real>-200</real>
+			<key>max</key><real>200</real>
+			<key>showValue</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
 			<key>label</key><string>帧率上限</string>
 			<key>key</key><string>FPS</string>
 			<key>default</key><real>60</real>
