@@ -276,7 +276,9 @@ static UIFont *clockFontWithHeight(CGFloat height) {
         CFRelease(fallback);
         if (f) return f;
     }
-    return [UIFont systemFontOfSize:size weight:UIFontWeightLight];
+    // 字体加载失败，不显示时间（用户要求：没有这个字体就不显示）
+    writeLog(@"[FONT] axs66 字体加载失败，不显示自定义时间");
+    return nil;
 }
 
 // 前向声明：避让动态状态辅助与完整重排（定义在后文避让段 / 布局段）
