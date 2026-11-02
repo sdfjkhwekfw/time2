@@ -866,9 +866,20 @@ static void relayoutViews(void) {
         gTintView.layer.mask = gTintMaskLayer;
     }
 
-    // 回缩不改变透明度：文字恒为 1.0；玻璃模糊 / 染色只按用户设定原值，不随收缩衰减。
-    gClockLabel.alpha = 1.0;
-    gBlurBackdrop.alpha = (gBlurRadius <= 0) ? 0.0 : MIN(1.0, gBlurRadius / 10.0);
+    // 回缩不改变透明度：玻璃模式下隐藏最上层清晰文字，只显示模糊+染色层；非玻璃模式显示清晰文字。
+    if (gGlassEnabled) {
+        // 磨砂玻璃模式：隐藏清晰文字，只显示下面的模糊层和染色层
+        gClockLabel.hidden = YES;
+        gBlurBackdrop.hidden = (gBlurRadius <= 0);
+        gBlurBackdrop.alpha = (gBlurRadius <= 0) ? 0.0 : 1.0;
+    } else {
+        // 清晰文字模式：隐藏玻璃层，只显示清晰文字
+        gClockLabel.hidden = NO;
+        gClockLabel.alpha = 1.0;
+        gBlurBackdrop.hidden = YES;
+        gTintView.hidden = YES;
+        return;
+    }
 
     // 染色 alpha：按深浅模式选择浅色 / 深色染色值
     BOOL dark;
@@ -876,6 +887,7 @@ static void relayoutViews(void) {
     else if ([gTintMode isEqualToString:@"dark"]) dark = YES;
     else dark = (gContainer.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     gTintView.alpha = dark ? gDarkTint : gLightTint;
+    gTintView.hidden = NO;
     gTintView.backgroundColor = dark ? [UIColor colorWithWhite:0.1 alpha:1.0]
                                      : [UIColor whiteColor];
 }
