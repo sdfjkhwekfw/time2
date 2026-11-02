@@ -268,12 +268,13 @@ static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) 
     }
 }
 
-// CTFont -> UIFont：descriptor 直接携带 kCTFontAttributeName（CTFontRef），UIKit 采用该字形。
+// CTFont -> UIFont：CTFont 和 UIFont 是 toll-free bridged，直接转换即可，保留可变轴。
+// 不能用 UIFontDescriptor 重新包装，那样会丢失可变轴设置。
 static UIFont *uifontFromCTFont(CTFontRef ct, CGFloat size) {
     if (!ct) return nil;
-    UIFontDescriptor *ud = [UIFontDescriptor fontDescriptorWithFontAttributes:
-        @{ (__bridge id)kCTFontAttributeName: (__bridge id)ct }];
-    return [UIFont fontWithDescriptor:ud size:size];
+    // CTFontRef 可以直接当成 UIFont 用（toll-free bridging）
+    // 这里我们不释放 ct，因为它会被 UIFont 接管
+    return (__bridge_transfer UIFont *)ct;
 }
 
 // height：HGHT 轴目标值（回缩下压该轴）；字号恒为 固定基准 pt × 大小倍率，不另乘收缩系数。
@@ -284,8 +285,8 @@ static UIFont *clockFontWithHeight(CGFloat height) {
     if (ct) {
         CFStringRef psRef = CTFontCopyPostScriptName(ct);
         NSString *ps = psRef ? (__bridge_transfer NSString *)psRef : @"(nil)";
+        // uifontFromCTFont 内部用 __bridge_transfer 接管所有权，这里不再 CFRelease
         UIFont *f = uifontFromCTFont(ct, size);
-        CFRelease(ct);
         if (f) {
             // 诊断：PS 名若不是 axs66 自身前缀，说明 UIKit 又回退到了系统字
             if (![ps hasPrefix:@"SFAdaptive"] && ![ps hasPrefix:@".SF Adaptive"]) {
@@ -294,6 +295,8 @@ static UIFont *clockFontWithHeight(CGFloat height) {
             return f;
         }
         writeLog([NSString stringWithFormat:@"[FONT] CTFont 构造成功但 UIFont 转换失败 PS=%@", ps]);
+        // 转换失败，手动释放
+        CFRelease(ct);
     } else {
         writeLog(@"[FONT] 内置 axs66 字体构造失败");
     }
@@ -302,8 +305,8 @@ static UIFont *clockFontWithHeight(CGFloat height) {
     CTFontRef fallback = buildCustomCTFont(kTime2BuiltinFontFile, size, gFontHeight);
     if (fallback) {
         UIFont *f = uifontFromCTFont(fallback, size);
-        CFRelease(fallback);
         if (f) return f;
+        CFRelease(fallback);
     }
     // 字体加载失败，不显示时间（用户要求：没有这个字体就不显示）
     writeLog(@"[FONT] axs66 字体加载失败，不显示自定义时间");
