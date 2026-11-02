@@ -154,6 +154,16 @@ static void registerCustomFonts(void) {
     gCGFontMap[kTime2BuiltinFontFile] = [NSValue valueWithPointer:cg];
     CFStringRef psRef = CGFontCopyPostScriptName(cg);
     if (psRef) gFontPSMap[kTime2BuiltinFontFile] = (__bridge_transfer NSString *)psRef;
+    
+    // 注册到字体管理器，这样才能用 CTFontCreateWithName 正确加载
+    CFErrorRef regError = NULL;
+    BOOL regOK = CTFontManagerRegisterGraphicsFont(cg, &regError);
+    if (regOK) {
+        writeLog([NSString stringWithFormat:@"[FONT] 已注册到字体管理器 PS=%@", gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)"]);
+    } else {
+        writeLog([NSString stringWithFormat:@"[FONT] 注册字体管理器失败（可能已注册）err=%@", regError ? (__bridge NSError *)regError : @"(nil)"]);
+    }
+    
     writeLog([NSString stringWithFormat:@"[FONT] 已加载内置 %@ -> PS=%@ 字节=%lu",
               kTime2BuiltinFontFile, gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)",
               (unsigned long)data.length]);
@@ -220,11 +230,11 @@ static NSDictionary<NSString *, NSNumber *> *variationAxes(CGFloat height) {
 
 // 由缓存 CGFont 构造带可变轴的 CTFont；返回值需调用方 CFRelease。失败返回 NULL。
 static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) {
-    CGFontRef cg = cachedCGFont(key);
-    if (!cg) return NULL;
+    NSString *psName = gFontPSMap[key];
+    if (!psName.length) return NULL;
     
-    // 先用 CGFont 创建基础字体
-    CTFontRef base = CTFontCreateWithGraphicsFont(cg, size, NULL, NULL);
+    // 先用 PostScript 名加载基础字体（字体已注册到字体管理器）
+    CTFontRef base = CTFontCreateWithName((__bridge CFStringRef)psName, size, NULL);
     if (!base) return NULL;
     
     if (gPresetFontEnabled) {
