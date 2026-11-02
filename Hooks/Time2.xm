@@ -178,6 +178,7 @@ static NSInteger gFrameCount = 0;   // DisplayLink 帧计数，用于低频刷�
 // 固定基准字号 pt（老版无独立基础字号滑杆；最终字号 = 基准 pt × 大小倍率 gSizeScale）
 static const CGFloat kBaseClockSize = 110.0;
 static CGFloat gClockOffsetY = 0;
+static CGFloat gClockOffsetX = 0;
 static NSInteger gFPS = 60;
 // 玻璃
 static BOOL gGlassEnabled = YES;
@@ -765,10 +766,10 @@ static void syncClockPosition(void) {
     CGFloat containerH = gContainer.bounds.size.height;
     CGFloat centerX, centerY;
     if (!CGRectIsEmpty(gSourceFrame)) {
-        centerX = CGRectGetMidX(gSourceFrame);
+        centerX = CGRectGetMidX(gSourceFrame) + gClockOffsetX;
         centerY = CGRectGetMidY(gSourceFrame) + gClockOffsetY;
     } else {
-        centerX = containerW / 2.0;
+        centerX = containerW / 2.0 + gClockOffsetX;
         centerY = containerH * 0.30 + gClockOffsetY;
     }
     centerY = MAX(containerH * 0.08, MIN(containerH * 0.72, centerY));
@@ -870,6 +871,7 @@ static void applyStyles(void) {
 
     // 基本（字号只走大小倍率，基准 pt 为代码内常量 kBaseClockSize，无独立基础字号滑杆）
     gClockOffsetY = readFloat(prefs, @"ClockVerticalOffset", 0);
+    gClockOffsetX = readFloat(prefs, @"ClockHorizontalOffset", 0);
     gFPS          = MAX(1, MIN(120, readInt(prefs, @"FPS", 60)));
 
     // 玻璃
