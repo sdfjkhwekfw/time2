@@ -857,6 +857,12 @@ static void relayoutViews(void) {
     gBlurBackdrop.frame = gGlassHost.bounds;
     gTintView.frame = gGlassHost.bounds;
 
+    // 纵向缩放：字体高度滑杆（100-500）控制纵向拉伸比例，100=正常，500=拉长5倍
+    // 注意：transform 要在 center 设置之后应用，否则中心会偏移
+    CGFloat scaleY = gFontHeight / 100.0;
+    gClockLabel.transform = CGAffineTransformMakeScale(1.0, scaleY);
+    gGlassHost.transform = CGAffineTransformMakeScale(1.0, scaleY);
+
     if (maskImg) {
         gBlurMaskLayer.frame = gGlassHost.bounds;
         gTintMaskLayer.frame = gGlassHost.bounds;
