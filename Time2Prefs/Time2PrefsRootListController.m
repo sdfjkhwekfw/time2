@@ -39,4 +39,41 @@ static NSString *const kPrefsChangedNotification = @"com.xiaoyu.time2.prefschang
     [self reloadSpecifiers];
 }
 
+#pragma mark - Actions
+
+- (void)openSileo:(id)sender {
+    NSURL *url = [NSURL URLWithString:@"sileo://package/com.xiaoyu.time2"];
+    if ([[UIApplication sharedApplication] canOpenURL:url]) {
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    } else {
+        NSURL *web = [NSURL URLWithString:@"https://github.com/sdfjkhwekfw/time2"];
+        [[UIApplication sharedApplication] openURL:web options:@{} completionHandler:nil];
+    }
+}
+
+- (void)openTelegram:(id)sender {
+    NSURL *url = [NSURL URLWithString:@"https://t.me/"];
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+}
+
+- (void)openQQ:(id)sender {
+    NSURL *url = [NSURL URLWithString:@"mqqapi://card/show_pslcard?"];
+    if ([[UIApplication sharedApplication] canOpenURL:url]) {
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    }
+}
+
+- (void)respring:(id)sender {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"重新加载"
+                                                                   message:@"确定要注销 SpringBoard 吗？"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"注销" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.apple.springboard.restart"),
+                                             NULL, NULL, YES);
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 @end
