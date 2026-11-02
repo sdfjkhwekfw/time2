@@ -15,7 +15,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-14
     outputs:
       package_version: ${{ steps.bump.outputs.package_version }}
     steps:
