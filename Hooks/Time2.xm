@@ -114,12 +114,6 @@ static NSMutableDictionary<NSString *, NSString *> *gFontPSMap = nil;
 static NSMutableDictionary<NSString *, NSURL *> *gFontURLMap = nil;
 // 本版字体固定内置 kTime2BuiltinFontFile，不提供面板字体选择，不回退系统细体。
 
-static CGFontRef cachedCGFont(NSString *key) {
-    if (!key.length) return NULL;
-    NSValue *v = gCGFontMap[key];
-    return v ? (CGFontRef)v.pointerValue : NULL;
-}
-
 static void registerCustomFonts(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     if (!gFontPSMap)  gFontPSMap  = [NSMutableDictionary dictionary];
