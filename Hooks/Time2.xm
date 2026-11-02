@@ -222,21 +222,20 @@ static NSDictionary<NSString *, NSNumber *> *variationAxes(CGFloat height) {
 static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) {
     CGFontRef cg = cachedCGFont(key);
     if (!cg) return NULL;
-    CTFontRef base = CTFontCreateWithGraphicsFont(cg, size, NULL, NULL);
-    if (!base) return NULL;
-    CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFDictionarySetValue(attrs, kCTFontAttributeName, base);
+    
     if (gPresetFontEnabled) {
-        CFDictionarySetValue(attrs, kCTFontVariationAttribute,
-                             (__bridge CFDictionaryRef)variationAxes(height));
+        // 带可变轴的字体：用 descriptor 设置可变轴，但必须指定 CGFont 本身
+        NSDictionary *axes = variationAxes(height);
+        NSDictionary *attrs = @{
+            (id)kCTFontVariationAttribute: axes,
+        };
+        CTFontRef out = CTFontCreateWithGraphicsFont(cg, size, NULL, (__bridge CFDictionaryRef)attrs);
+        return out;
+    } else {
+        // 不带可变轴，直接用默认实例
+        CTFontRef out = CTFontCreateWithGraphicsFont(cg, size, NULL, NULL);
+        return out;
     }
-    CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(attrs);
-    CTFontRef out = CTFontCreateWithFontDescriptor(desc, size, NULL);
-    CFRelease(desc);
-    CFRelease(attrs);
-    CFRelease(base);
-    return out;
 }
 
 // CTFont -> UIFont：descriptor 直接携带 kCTFontAttributeName（CTFontRef），UIKit 采用该字形。
