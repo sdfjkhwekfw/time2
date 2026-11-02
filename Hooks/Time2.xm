@@ -122,51 +122,50 @@ static CGFontRef cachedCGFont(NSString *key) {
 
 static void registerCustomFonts(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    if (!gFontDataMap) gFontDataMap = [NSMutableDictionary dictionary];
-    if (!gCGFontMap)  gCGFontMap  = [NSMutableDictionary dictionary];
     if (!gFontPSMap)  gFontPSMap  = [NSMutableDictionary dictionary];
     if (!gFontURLMap) gFontURLMap = [NSMutableDictionary dictionary];
 
     // 本版只加载随包内置 axs66.otf；不扫描用户字体目录，不提供面板字体选择。
-    if (gCGFontMap[kTime2BuiltinFontFile]) return;  // 已加载，幂等跳过
+    if (gFontPSMap[kTime2BuiltinFontFile]) return;  // 已加载，幂等跳过
     NSString *dir = ROOT_PATH_NS(kTime2BuiltinFontSubdir);
     if (!dir.length) return;
     NSString *path = [dir stringByAppendingPathComponent:kTime2BuiltinFontFile];
-    gFontURLMap[kTime2BuiltinFontFile] = [NSURL fileURLWithPath:path];
+    NSURL *url = [NSURL fileURLWithPath:path];
+    gFontURLMap[kTime2BuiltinFontFile] = url;
 
     BOOL exists = NO;
     if (![fm fileExistsAtPath:path isDirectory:&exists]) {
         writeLog([NSString stringWithFormat:@"[FONT] 内置字体不存在: %@", path]);
         return;
     }
-    NSData *data = [NSData dataWithContentsOfFile:path options:0 error:nil];
-    if (!data.length) {
-        writeLog([NSString stringWithFormat:@"[FONT] 内置字体不可读或为空: %@", path]);
+
+    // 参考 LockTime 方法：用 CTFontManagerRegisterFontsForURL 从 URL 注册
+    CFErrorRef err = NULL;
+    Boolean ok = CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &err);
+    if (!ok) {
+        writeLog([NSString stringWithFormat:@"[FONT] 注册字体失败: %@", err ? (__bridge NSError *)err : @"(nil)"]);
+        if (err) CFRelease(err);
         return;
     }
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    if (!provider) { writeLog(@"[FONT] DataProvider 创建失败（内置 axs66）"); return; }
-    CGFontRef cg = CGFontCreateWithDataProvider(provider);
-    CGDataProviderRelease(provider);
-    if (!cg) { writeLog(@"[FONT] CGFontCreateWithDataProvider 失败（内置 axs66）"); return; }
 
-    gFontDataMap[kTime2BuiltinFontFile] = data;
-    gCGFontMap[kTime2BuiltinFontFile] = [NSValue valueWithPointer:cg];
-    CFStringRef psRef = CGFontCopyPostScriptName(cg);
-    if (psRef) gFontPSMap[kTime2BuiltinFontFile] = (__bridge_transfer NSString *)psRef;
-    
-    // 注册到字体管理器，这样才能用 CTFontCreateWithName 正确加载
-    CFErrorRef regError = NULL;
-    BOOL regOK = CTFontManagerRegisterGraphicsFont(cg, &regError);
-    if (regOK) {
-        writeLog([NSString stringWithFormat:@"[FONT] 已注册到字体管理器 PS=%@", gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)"]);
-    } else {
-        writeLog([NSString stringWithFormat:@"[FONT] 注册字体管理器失败（可能已注册）err=%@", regError ? (__bridge NSError *)regError : @"(nil)"]);
+    // 用 kCTFontURLAttribute 创建 descriptor，读取 PostScript 名
+    NSDictionary *attrs = @{ (__bridge NSString *)kCTFontURLAttribute: url };
+    CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+    if (desc) {
+        CTFontRef ct = CTFontCreateWithFontDescriptor(desc, 12.0, NULL);
+        if (ct) {
+            CFStringRef psRef = CTFontCopyPostScriptName(ct);
+            if (psRef) {
+                NSString *ps = (__bridge_transfer NSString *)psRef;
+                if (ps.length) gFontPSMap[kTime2BuiltinFontFile] = ps;
+            }
+            CFRelease(ct);
+        }
+        CFRelease(desc);
     }
-    
-    writeLog([NSString stringWithFormat:@"[FONT] 已加载内置 %@ -> PS=%@ 字节=%lu",
-              kTime2BuiltinFontFile, gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)",
-              (unsigned long)data.length]);
+
+    writeLog([NSString stringWithFormat:@"[FONT] 已注册内置 %@ -> PS=%@",
+              kTime2BuiltinFontFile, gFontPSMap[kTime2BuiltinFontFile] ?: @"(nil)"]);
 }
 
 // ===================== 全局视图状态 =====================
