@@ -188,6 +188,32 @@
 
 		<!-- 回缩联动：通知 / 播放器卡片逼近时只下压字体高度轴把数字纵向压扁，不缩字号、不变淡、不移动位置；离开后高度轴平滑回弹（仿 iOS26 原生锁屏时间） -->
 
+		<!-- 关于我们 -->
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>关于我们</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSButtonCell</string>
+			<key>label</key><string>在 Sileo 中查看</string>
+			<key>action</key><string>openSileo:</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSButtonCell</string>
+			<key>label</key><string>Telegram 频道</string>
+			<key>action</key><string>openTelegram:</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSButtonCell</string>
+			<key>label</key><string>QQ 交流群</string>
+			<key>action</key><string>openQQ:</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSButtonCell</string>
+			<key>label</key><string>重新加载</string>
+			<key>action</key><string>respring:</string>
+		</dict>
+
 	</array>
 </dict>
 </plist>
