@@ -199,7 +199,10 @@ static CFAbsoluteTime gLastCardScan = 0;             // 卡片测量节流时间
 static NSDictionary<NSNumber *, NSNumber *> *variationAxes(CGFloat height) {
     NSMutableDictionary<NSNumber *, NSNumber *> *d = [NSMutableDictionary dictionary];
     d[@(2003265652)] = @(clampFloat(gFontWeight, 1, 1000));           // wght
-    d[@(2003072104)] = @(clampFloat(gFontWidth, 60, 100));             // wdth（只能收窄 60-100）
+    // 超高（HGHT 超轴上限）时字号放大补充，wdth 同步收窄，保持字形宽度不变、不横向变形
+    CGFloat heightScale = fmax(1.0, gFontHeight / 500.0);
+    CGFloat autoWidth = gFontWidth / heightScale;
+    d[@(2003072104)] = @(clampFloat(autoWidth, 60, 100));             // wdth（只能收窄 60-100）
     d[@(1214516308)] = @(clampFloat(height, 100, 500));               // HGHT
     d[@(1399874132)] = @(clampFloat(gFontSoftness, 0, 100));          // SOFT
     return d;
@@ -259,9 +262,10 @@ static UIFont *uifontFromCTFont(CTFontRef ct, CGFloat size) {
     return (__bridge_transfer UIFont *)ct;
 }
 
-// height：HGHT 轴目标值；字号恒为 固定基准 pt × 大小倍率，不另乘收缩系数。
+// height：HGHT 轴目标值；超高部分由字号放大补充（同时 wdth 自动收窄保宽），不另乘收缩系数。
 static UIFont *clockFontWithHeight(CGFloat height) {
-    CGFloat size = kBaseClockSize * gSizeScale;
+    CGFloat heightScale = fmax(1.0, gFontHeight / 500.0);
+    CGFloat size = kBaseClockSize * gSizeScale * heightScale;
 
     CTFontRef ct = buildCustomCTFont(kTime2BuiltinFontFile, size, height);
     if (ct) {
@@ -689,10 +693,8 @@ static void measureNearestCardTop(void) {
 static CGFloat currentHeightAxis(void) { return gFontHeight; }
 static UIFont *currentClockFont(void) { return clockFontWithHeight(currentHeightAxis()); }
 
-// 基准横向 / 纵向缩放（由用户字体宽度 / 高度滑杆决定，relayoutViews 写入）；
-// 回缩压扁只在基准 scaleY 上叠加收缩系数，不回写基准值。
-static CGFloat gBaseScaleX = 1.0;
-static CGFloat gBaseScaleY = 1.0;
+// 基准缩放恒为 1：字形高低 / 宽窄全部走字体可变轴（避免 CGAffineTransform 硬拉伸造成变形）。
+// 回缩压扁只在动态帧以 transform 纵向压缩短时使用，不回写基准。
 
 // 计算目标收缩量：卡片顶部进入时钟下沿上方 220pt 避让带，越往上 t 越大
 static void updateTargetShrink(void) {
@@ -753,9 +755,9 @@ static void applyDynamicState(void) {
 
     syncClockPosition();
 
-    // 纵向压扁：最大收缩时压到基准高度的 55%；横向宽度保持不变
+    // 纵向压扁：最大收缩时压到基准高度的 55%；横向宽度保持不变（无基准 transform 拉伸）
     CGFloat compressY = 1.0 - 0.45 * gShrink;
-    gClockLabel.transform = CGAffineTransformMakeScale(gBaseScaleX, gBaseScaleY * compressY);
+    gClockLabel.transform = CGAffineTransformMakeScale(1.0, compressY);
 }
 
 // ===================== 完整重排视图（样式变更 / 分钟切换调用；高频回调只缓存参数） =====================
@@ -772,11 +774,8 @@ static void relayoutViews(void) {
     // 位置：基准中心对齐原生大时钟 frame；卡片逼近时向上回缩抬升
     syncClockPosition();
 
-    // 横向 / 纵向拉伸：宽度 <100 由字体 wdth 轴收窄，>100 用 transform 横向拉宽；
-    // 高度用 transform 纵向拉伸（100=正常，500=拉长 5 倍）。transform 在 center 之后应用。
-    gBaseScaleX = MAX(1.0, gFontWidth / 100.0);
-    gBaseScaleY = gFontHeight / 100.0;
-    gClockLabel.transform = CGAffineTransformMakeScale(gBaseScaleX, gBaseScaleY);
+    // 高低 / 宽窄全部由字体可变轴控制，基准 transform 恒为单位变换，不做横向 / 纵向硬拉伸（避免字形变形）。
+    gClockLabel.transform = CGAffineTransformIdentity;
 }
 
 // ===================== 样式应用（必须主线程；从磁盘读盘只在这里与 DisplayLink 状态切换时调用） =====================
@@ -811,7 +810,7 @@ static void applyStyles(void) {
     gPresetFontEnabled = readBool(prefs, @"PresetFontEnabled", YES);
     gFontWeight   = clampFloat(readFloat(prefs, @"FontWeight", 400), 1, 1000);
     gSizeScale    = clampFloat(readFloat(prefs, @"SizeScale", 1.0), 0.8, 4.0);
-    gFontWidth    = clampFloat(readFloat(prefs, @"FontWidth", 100), 60, 200);
+    gFontWidth    = clampFloat(readFloat(prefs, @"FontWidth", 100), 60, 100);
     gFontHeight   = clampFloat(readFloat(prefs, @"FontHeight", 100), 100, 500);
     gFontSoftness = clampFloat(readFloat(prefs, @"FontSoftness", 70), 0, 100);
 
