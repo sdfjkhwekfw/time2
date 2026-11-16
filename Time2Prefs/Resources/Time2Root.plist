@@ -93,11 +93,11 @@
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>字体宽度</string>
+			<key>label</key><string>字体宽度（收窄）</string>
 			<key>key</key><string>FontWidth</string>
 			<key>default</key><real>100</real>
 			<key>min</key><real>60</real>
-			<key>max</key><real>200</real>
+			<key>max</key><real>100</real>
 			<key>showValue</key><true/>
 		</dict>
 		<dict>
