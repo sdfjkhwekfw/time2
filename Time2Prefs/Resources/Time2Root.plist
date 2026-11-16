@@ -56,83 +56,16 @@
 			<key>label</key><string>帧率上限</string>
 			<key>key</key><string>FPS</string>
 			<key>default</key><real>60</real>
-			<key>min</key><real>1</real>
-			<key>max</key><real>120</real>
+			<key>min</key><real>10</real>
+			<key>max</key><real>60</real>
 			<key>showValue</key><true/>
-		</dict>
-
-		<!-- 玻璃效果（主进程可近似项；玻璃厚度/折射系数/折射强度依赖 backboardd Metal，本版隐藏） -->
-		<dict>
-			<key>cell</key><string>PSGroupCell</string>
-			<key>label</key><string>玻璃效果</string>
-			<key>footerText</key><string>磨砂与染色只落在时钟笔画内部，不形成背景方框。玻璃厚度、折射系数、折射强度依赖独立 Metal 渲染进程，本版本暂不开放。</string>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSwitchCell</string>
-			<key>label</key><string>启用玻璃时钟</string>
-			<key>key</key><string>GlassEnabled</string>
-			<key>default</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>边缘宽度</string>
-			<key>key</key><string>BezelWidth</string>
-			<key>default</key><real>0.5</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>10</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>模糊强度</string>
-			<key>key</key><string>Blur</string>
-			<key>default</key><real>5.0</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>20</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>浅色染色</string>
-			<key>key</key><string>LightTintAlpha</string>
-			<key>default</key><real>0.10</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>1</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>深色染色</string>
-			<key>key</key><string>DarkTintAlpha</string>
-			<key>default</key><real>0.10</real>
-			<key>min</key><real>0</real>
-			<key>max</key><real>1</real>
-			<key>showValue</key><true/>
-		</dict>
-		<dict>
-			<key>cell</key><string>PSListItemsCell</string>
-			<key>label</key><string>深浅模式</string>
-			<key>key</key><string>TintOverrideMode</string>
-			<key>default</key><string>system</string>
-			<key>validTitles</key>
-			<array>
-				<string>跟随系统</string>
-				<string>浅色</string>
-				<string>深色</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>system</string>
-				<string>light</string>
-				<string>dark</string>
-			</array>
 		</dict>
 
 		<!-- 可变字体（固定内置 axs66.otf：粗细/宽度/高度/柔和走字体轴，大小为字号倍率；不提供字体选择） -->
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
 			<key>label</key><string>字体</string>
-			<key>footerText</key><string>固定使用内置 axs66 可变字体。粗细、高度、柔和由字体轴驱动；宽度轴在该字体上只能收窄（60–100），不能拉宽；字体大小为固定基准字号的倍率。关闭“启用可变轴”时使用字体默认实例，不切换系统字体。</string>
+			<key>footerText</key><string>固定使用内置 axs66 可变字体。粗细、高度、柔和由字体轴驱动；宽度 60–100 由字体轴收窄，超过 100 为横向拉宽；字体大小为固定基准字号的倍率。关闭“启用可变轴”时使用字体默认实例，不切换系统字体。</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSwitchCell</string>
@@ -154,17 +87,17 @@
 			<key>label</key><string>字体大小</string>
 			<key>key</key><string>SizeScale</string>
 			<key>default</key><real>1.0</real>
-			<key>min</key><real>0.5</real>
-			<key>max</key><real>3.0</real>
+			<key>min</key><real>0.8</real>
+			<key>max</key><real>4.0</real>
 			<key>showValue</key><true/>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSSliderCell</string>
-			<key>label</key><string>字体宽度（收窄）</string>
+			<key>label</key><string>字体宽度</string>
 			<key>key</key><string>FontWidth</string>
 			<key>default</key><real>100</real>
 			<key>min</key><real>60</real>
-			<key>max</key><real>100</real>
+			<key>max</key><real>200</real>
 			<key>showValue</key><true/>
 		</dict>
 		<dict>
@@ -186,7 +119,7 @@
 			<key>showValue</key><true/>
 		</dict>
 
-		<!-- 回缩联动：通知 / 播放器卡片逼近时只下压字体高度轴把数字纵向压扁，不缩字号、不变淡、不移动位置；离开后高度轴平滑回弹（仿 iOS26 原生锁屏时间） -->
+		<!-- 回缩联动：通知 / 播放器卡片逼近时时钟向上抬升并纵向压扁（transform 完成，不重建字体）；离开后平滑回弹（仿 iOS26 原生锁屏时间） -->
 
 		<!-- 关于我们 -->
 		<dict>
