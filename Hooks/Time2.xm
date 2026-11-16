@@ -195,7 +195,7 @@ static CFAbsoluteTime gLastCardScan = 0;             // 卡片测量节流时间
 // ===================== 可变字体构造（axs66 fvar 实测轴：wght / wdth / HGHT / SOFT） =====================
 // 最终字号 = 固定基准 pt × 大小倍率；回缩不改字号倍率、不调透明度。
 // 注意：可变轴字典的 key 必须是轴标识符的 NSNumber（十进制），不是字符串！
-// 轴标识符：wght=0x77676874=2003265652, wdth=0x77647468=2003072104, HGHT=0x48474854=1214516308, SOFT=0x534F4654=1399874132
+// 轴标识符：wght=0x77676874=2003265652, wdth=0x77647468=2003072104, HGHT=0x48474854=1212631124, SOFT=0x534F4654=1397704276
 static NSDictionary<NSNumber *, NSNumber *> *variationAxes(CGFloat height) {
     NSMutableDictionary<NSNumber *, NSNumber *> *d = [NSMutableDictionary dictionary];
     d[@(2003265652)] = @(clampFloat(gFontWeight, 1, 1000));           // wght
@@ -203,8 +203,8 @@ static NSDictionary<NSNumber *, NSNumber *> *variationAxes(CGFloat height) {
     CGFloat heightScale = fmax(1.0, gFontHeight / 500.0);
     CGFloat autoWidth = gFontWidth / heightScale;
     d[@(2003072104)] = @(clampFloat(autoWidth, 60, 100));             // wdth（只能收窄 60-100）
-    d[@(1214516308)] = @(clampFloat(height, 100, 500));               // HGHT
-    d[@(1399874132)] = @(clampFloat(gFontSoftness, 0, 100));          // SOFT
+    d[@(1212631124)] = @(clampFloat(height, 100, 500));               // HGHT
+    d[@(1397704276)] = @(clampFloat(gFontSoftness, 0, 100));          // SOFT
     return d;
 }
 
