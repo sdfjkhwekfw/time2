@@ -240,8 +240,9 @@ static CTFontRef buildCustomCTFont(NSString *key, CGFloat size, CGFloat height) 
         
         if (out) {
             CFStringRef outPs = CTFontCopyPostScriptName(out);
-            writeLog([NSString stringWithFormat:@"[FONT] out 字体 PS=%@",
-                      outPs ? (__bridge_transfer NSString *)outPs : @"(nil)"]);
+            writeLog([NSString stringWithFormat:@"[FONT] out 字体 PS=%@ size=%.1f 轴=%@",
+                      outPs ? (__bridge_transfer NSString *)outPs : @"(nil)",
+                      CTFontGetSize(out), axes]);
         } else {
             writeLog(@"[FONT] CTFontCreateCopyWithAttributes 返回 NULL");
         }
@@ -776,6 +777,13 @@ static void relayoutViews(void) {
 
     // 高低 / 宽窄全部由字体可变轴控制，基准 transform 恒为单位变换，不做横向 / 纵向硬拉伸（避免字形变形）。
     gClockLabel.transform = CGAffineTransformIdentity;
+
+    writeLog([NSString stringWithFormat:
+        @"[LAYOUT] bounds=%@ center=%@ fontSize=%.1f scale=(%.3f,%.3f) 轴 粗=%.0f 宽=%.0f 高=%.0f 柔=%.0f 倍率=%.2f",
+        NSStringFromCGRect(gClockLabel.bounds), NSStringFromCGPoint(gClockLabel.center),
+        gClockLabel.font.pointSize,
+        gClockLabel.transform.a, gClockLabel.transform.d,
+        gFontWeight, gFontWidth, gFontHeight, gFontSoftness, gSizeScale]);
 }
 
 // ===================== 样式应用（必须主线程；从磁盘读盘只在这里与 DisplayLink 状态切换时调用） =====================
